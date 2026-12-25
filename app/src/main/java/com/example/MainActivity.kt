@@ -88,11 +88,11 @@ import com.example.data.signOutUser
 import com.example.ui.components.AiModelSwitcherSheet
 import com.example.ui.components.AuthScreen
 import com.example.ui.components.BannerToast
-import com.example.ui.components.FirebaseConfigRecoveryScreen
 import com.example.ui.components.FloatingMiniPlayerBar
 import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.FlashcardsScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LocalQuantaShell
 import com.example.ui.screens.PracticeScreen
 import com.example.ui.screens.RoadmapScreen
 import com.example.ui.screens.StatsScreen
@@ -137,7 +137,12 @@ class MainActivity : ComponentActivity() {
             val rootScope = rememberCoroutineScope()
 
             val firebaseReady = remember {
-                runCatching { FirebaseApp.getApps(appContext).isNotEmpty() }.getOrDefault(false)
+                runCatching {
+                    if (FirebaseApp.getApps(appContext).isEmpty()) {
+                        FirebaseApp.initializeApp(appContext)
+                    }
+                    FirebaseApp.getApps(appContext).isNotEmpty()
+                }.getOrDefault(false)
             }
 
             QuantaTheme(
@@ -145,9 +150,9 @@ class MainActivity : ComponentActivity() {
                 dynamicAccent = cachedPrefs.dynamicAccent,
             ) {
                 if (!firebaseReady) {
-                    FirebaseConfigRecoveryScreen(
-                        currentTheme = cachedPrefs.themeMode,
-                        onSelectTheme = { mode -> rootScope.launch { themePrefs.setTheme(mode) } },
+                    LocalQuantaShell(
+                        cachedPrefs = cachedPrefs,
+                        themePreferences = themePrefs,
                     )
                 } else {
                     var currentUser by remember {

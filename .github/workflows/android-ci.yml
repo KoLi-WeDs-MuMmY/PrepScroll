@@ -193,9 +193,21 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          set -euo pipefail
           if [ ! -s app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 -d > app/google-services.json
-            echo "Restored app/google-services.json from GitHub Secret"
+            TRIMMED_FIRST="$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | cut -c1)"
+            if [ "$TRIMMED_FIRST" = "{" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+              echo "Restored app/google-services.json from raw JSON secret"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from base64 secret"
+            fi
+            if ! grep -q "project_info" app/google-services.json; then
+              echo "::error::GOOGLE_SERVICES_JSON_BASE64 secret was set, but decoded content is not a valid google-services.json file."
+              rm -f app/google-services.json
+              exit 1
+            fi
           fi
 
       - name: Pre-flight check required project files
