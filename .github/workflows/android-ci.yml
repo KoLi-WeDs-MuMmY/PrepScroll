@@ -25,7 +25,7 @@ jobs:
       # Auto-incrementing versionCode ensures every build cleanly updates the previous APK
       VERSION_CODE: ${{ github.run_number }}
       VERSION_NAME: ${{ inputs.release_label || format('1.0.{0}', github.run_number) }}
-      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false"
+      GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=2 -Dorg.gradle.daemon=false"
 
     steps:
       - name: Checkout repository
@@ -179,8 +179,52 @@ jobs:
             echo "Restored app/google-services.json from GitHub Secret"
           fi
 
+      - name: Pre-flight check required project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          FAILED=0
+          check_file() {
+            if [ -s "$1" ]; then
+              echo "OK: $1 ($(wc -c < "$1") bytes)"
+            else
+              echo "::error::Missing or empty required file: $1"
+              echo "- Missing or empty required file: \`$1\`" >> "$GITHUB_STEP_SUMMARY"
+              FAILED=1
+            fi
+          }
+          check_file "debug.keystore"
+          check_file "app/google-services.json"
+          check_file "app/src/main/res/values/firebase_applet_config.xml"
+          echo "Fonts: $(find app/src/main/res/font -type f 2>/dev/null | wc -l), Drawables: $(find app/src/main/res/drawable -type f 2>/dev/null | wc -l)"
+          if [ -s "app/google-services.json" ]; then
+            if ! grep -q "com.aistudio.quanta.xrmkqv" app/google-services.json; then
+              echo "::error::app/google-services.json does not contain package com.aistudio.quanta.xrmkqv"
+              FAILED=1
+            fi
+          fi
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::Pre-flight check failed. If app/google-services.json is not committed, add it as GitHub Secret GOOGLE_SERVICES_JSON_BASE64."
+            exit 1
+          fi
+
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace
+        shell: bash
+        run: |
+          set -uo pipefail
+          ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache --no-build-cache --stacktrace 2>&1 | tee ci-debug.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            {
+              echo "### Build Debug APK — Error Summary"
+              echo '```text'
+              grep -nE "^FAILURE:|^\* What went wrong:|^> Task .* FAILED|^e: |^Caused by:|Execution failed for task|Unresolved reference|Keystore|AAPT|Duplicate class" ci-debug.log | head -n 40 || true
+              echo "--- Context around FAILURE ---"
+              grep -n -A 25 "^FAILURE:" ci-debug.log | head -n 35 || tail -n 35 ci-debug.log
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$RC"
+          fi
 
       - name: Rename Debug APK with version
         run: cp app/build/outputs/apk/debug/app-debug.apk "quanta-debug-v${VERSION_NAME}.apk"
@@ -216,10 +260,25 @@ jobs:
 
       - name: Build Signed Release APK
         if: steps.release_secrets.outputs.ready == 'true'
+        shell: bash
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --stacktrace
+        run: |
+          set -uo pipefail
+          ./gradlew :app:assembleRelease --no-daemon --no-configuration-cache --no-build-cache --stacktrace 2>&1 | tee ci-release.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            {
+              echo "### Build Signed Release APK — Error Summary"
+              echo '```text'
+              grep -nE "^FAILURE:|^\* What went wrong:|^> Task .* FAILED|^e: |^Caused by:|Execution failed for task|Unresolved reference|Keystore|AAPT|Duplicate class" ci-release.log | head -n 40 || true
+              echo "--- Context around FAILURE ---"
+              grep -n -A 25 "^FAILURE:" ci-release.log | head -n 35 || tail -n 35 ci-release.log
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$RC"
+          fi
 
       - name: Rename Release APK with version
         if: steps.release_secrets.outputs.ready == 'true'
@@ -238,14 +297,31 @@ jobs:
           if-no-files-found: error
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace
+        shell: bash
+        run: |
+          set -uo pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache --no-build-cache --stacktrace 2>&1 | tee ci-test.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            {
+              echo "### Run unit tests — Error Summary"
+              echo '```text'
+              grep -nE "^FAILURE:|^\* What went wrong:|^> Task .* FAILED|^e: |^Caused by:|Execution failed for task|FAILED$" ci-test.log | head -n 40 || true
+              echo "--- Context around FAILURE ---"
+              grep -n -A 25 "^FAILURE:" ci-test.log | head -n 35 || tail -n 35 ci-test.log
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$RC"
+          fi
 
-      - name: Upload unit test report on failure
+      - name: Upload failure logs and unit test reports
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-reports
-          path: app/build/reports/tests/
+          name: ci-failure-logs
+          path: |
+            ci-*.log
+            app/build/reports/tests/
           if-no-files-found: ignore
 
       - name: Publish GitHub Release
