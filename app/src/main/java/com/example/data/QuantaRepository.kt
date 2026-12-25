@@ -57,6 +57,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
     }
 
     fun todayKey(): String = dateKey(0)
+    fun yesterdayKey(): String = dateKey(1)
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
     private fun conceptsCol(uid: String) = userDoc(uid).collection("concepts")
@@ -448,7 +449,8 @@ class QuantaRepository(private val db: FirebaseFirestore) {
 
         val quizzesTaken = (existing?.quizzesTaken ?: 0L) + if (sessionAccuracyPercent != null) 1L else 0L
         val recentAccuracy = (sessionAccuracyPercent?.toLong() ?: existing?.recentAccuracy ?: 0L).coerceIn(0L, 100L)
-        val isCompleted = (existing?.completed == true) || (outcome.masteryScore >= 85 && quizzesTaken >= 1L)
+        val isCompleted = (existing?.completed == true) ||
+            (outcome.masteryScore >= CurriculumSequencer.UNLOCK_THRESHOLD && quizzesTaken >= 1L)
 
         if (snap.exists()) {
             ref.update(
@@ -659,6 +661,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 addSolved = 0L,
                 addCorrect = 0L,
                 addXp = xpBonus,
+                addStudiedConceptIds = listOf(concept.id),
             )
 
             Result.success(
@@ -695,6 +698,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
             val normalizedMode = when (mode.uppercase()) {
                 "MIXED" -> "MIXED"
                 "DAILY" -> "DAILY"
+                "RECAP" -> "RECAP"
                 else -> "TOPIC"
             }
             val total = questions.size.coerceAtLeast(1)
@@ -718,6 +722,8 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                     "prompt" to q.prompt.take(180),
                     "subject" to q.subject.name,
                     "correct" to isRight,
+                    "conceptId" to q.conceptId.take(128),
+                    "conceptTitle" to q.conceptTitle.take(120),
                 )
             }
             val dailyBonus = if (normalizedMode == "DAILY") 40L else 0L
@@ -834,6 +840,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 addSolved = total.toLong(),
                 addCorrect = correct.toLong(),
                 addXp = xpEarned,
+                addStudiedConceptIds = conceptIds,
             )
 
             Result.success(QuizSaveResult(xpEarned = xpEarned, promotedUnits = promotedUnits))
@@ -845,6 +852,31 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun recordStudiedConceptToday(conceptId: String): Result<Unit> {
+        var path = "users/unknown/dailyStats"
+        return try {
+            val uid = requireUserId()
+            if (conceptId.isBlank()) return Result.success(Unit)
+            val today = todayKey()
+            path = dailyStatsCol(uid).document(today).path
+            incrementDailyStats(
+                uid = uid,
+                dateKey = today,
+                addSeconds = 0L,
+                addCovered = 0L,
+                addSolved = 0L,
+                addCorrect = 0L,
+                addXp = 0L,
+                addStudiedConceptIds = listOf(conceptId),
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
     private suspend fun incrementDailyStats(
         uid: String,
         dateKey: String,
@@ -853,34 +885,45 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         addSolved: Long,
         addCorrect: Long,
         addXp: Long,
+        addStudiedConceptIds: List<String> = emptyList(),
     ) {
         val ref = dailyStatsCol(uid).document(dateKey)
         val snap = ref.get().await()
         if (snap.exists()) {
-            ref.update(
-                mapOf(
-                    "studySeconds" to FieldValue.increment(addSeconds),
-                    "conceptsCovered" to FieldValue.increment(addCovered),
-                    "questionsSolved" to FieldValue.increment(addSolved),
-                    "questionsCorrect" to FieldValue.increment(addCorrect),
-                    "xpEarned" to FieldValue.increment(addXp),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            val existingIds = (snap.get("studiedConceptIds") as? List<*>)
+                ?.filterIsInstance<String>()
+                .orEmpty()
+            val mergedIds = (existingIds + addStudiedConceptIds.filter { it.isNotBlank() })
+                .distinct()
+                .take(50)
+            val updates = mutableMapOf<String, Any>(
+                "studySeconds" to FieldValue.increment(addSeconds),
+                "conceptsCovered" to FieldValue.increment(addCovered),
+                "questionsSolved" to FieldValue.increment(addSolved),
+                "questionsCorrect" to FieldValue.increment(addCorrect),
+                "xpEarned" to FieldValue.increment(addXp),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (addStudiedConceptIds.isNotEmpty() || existingIds.isNotEmpty()) {
+                updates["studiedConceptIds"] = mergedIds
+            }
+            ref.update(updates).await()
         } else {
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "dateKey" to dateKey,
-                    "studySeconds" to addSeconds,
-                    "conceptsCovered" to addCovered,
-                    "questionsSolved" to addSolved,
-                    "questionsCorrect" to addCorrect,
-                    "xpEarned" to addXp,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "dateKey" to dateKey,
+                "studySeconds" to addSeconds,
+                "conceptsCovered" to addCovered,
+                "questionsSolved" to addSolved,
+                "questionsCorrect" to addCorrect,
+                "xpEarned" to addXp,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (addStudiedConceptIds.isNotEmpty()) {
+                payload["studiedConceptIds"] = addStudiedConceptIds.filter { it.isNotBlank() }.distinct().take(50)
+            }
+            ref.set(payload).await()
         }
     }
 

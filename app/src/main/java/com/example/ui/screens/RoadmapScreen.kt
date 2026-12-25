@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,9 +29,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,11 +40,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
@@ -64,10 +62,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AdaptiveDifficultyEngine
 import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
+import com.example.data.CurriculumSequencer
+import com.example.data.Difficulty
 import com.example.data.OfficialSyllabusCatalog
 import com.example.data.Subject
 import com.example.data.SyllabusUnit
+import com.example.data.UnitLockStatus
 import com.example.ui.components.DifficultyPill
+import com.example.ui.components.DualThresholdProgressBar
 import com.example.ui.components.ExamTagPill
 import com.example.ui.components.QuantaCard
 import com.example.ui.components.SubjectPill
@@ -85,28 +87,30 @@ fun RoadmapScreen(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalQuantaStyle.current
+    var bySubjectMode by remember { mutableStateOf(false) }
     var selectedSubject by remember { mutableStateOf<Subject?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
     var expandedUnitId by remember { mutableStateOf<String?>(null) }
 
     val progressMap = remember(chapterProgress) { chapterProgress.associateBy { it.unitId } }
     val conceptsByUnit = remember(concepts) { concepts.groupBy { it.resolvedSyllabusUnit.id } }
+    val lockStatuses = remember(chapterProgress) { CurriculumSequencer.resolveLockStatuses(chapterProgress) }
+    val nextPlan = remember(chapterProgress, concepts) {
+        CurriculumSequencer.nextLessonPlan(chapterProgress, concepts)
+    }
 
-    val totalUnits = OfficialSyllabusCatalog.allUnits.size
-    val completedUnits = remember(progressMap) {
-        OfficialSyllabusCatalog.allUnits.count { progressMap[it.id]?.completed == true }
+    val totalUnits = CurriculumSequencer.canonicalInterleavedUnits.size
+    val completedUnits = remember(lockStatuses) {
+        lockStatuses.values.count { it == UnitLockStatus.COMPLETED }
     }
     val overallPct = if (totalUnits == 0) 0f else completedUnits.toFloat() / totalUnits.toFloat()
 
-    val filteredUnits = remember(selectedSubject, searchQuery) {
-        OfficialSyllabusCatalog.allUnits.filter { unit ->
-            val matchSubject = selectedSubject == null || unit.subject == selectedSubject
-            val q = searchQuery.trim()
-            val matchQuery = q.isEmpty() ||
-                unit.title.contains(q, ignoreCase = true) ||
-                unit.subtopics.any { it.contains(q, ignoreCase = true) }
-            matchSubject && matchQuery
+    val displayedUnits = remember(bySubjectMode, selectedSubject) {
+        val base = if (bySubjectMode) {
+            OfficialSyllabusCatalog.allUnits
+        } else {
+            CurriculumSequencer.canonicalInterleavedUnits
         }
+        if (selectedSubject == null) base else base.filter { it.subject == selectedSubject }
     }
 
     Box(
@@ -123,19 +127,14 @@ fun RoadmapScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Header + Official badge
+            // Header
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Syllabus Roadmap",
-                            style = MaterialTheme.typography.displayMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
+                    Text(
+                        text = "Syllabus Lineup",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -147,7 +146,7 @@ fun RoadmapScreen(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Official NTA JEE Main & NMC NEET UG • $totalUnits units",
+                            text = "Sequential PHY → CHEM → MATH → BIO • $totalUnits official units",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -196,51 +195,23 @@ fun RoadmapScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            val activeSubject = selectedSubject
-                            val nextDiff = if (activeSubject != null) {
-                                AdaptiveDifficultyEngine.subjectDifficulty(activeSubject, chapterProgress)
-                            } else {
-                                val avg = if (chapterProgress.isEmpty()) 0 else chapterProgress.map { it.masteryScore }.average().toInt()
-                                when {
-                                    avg >= 80 -> com.example.data.Difficulty.ADVANCED
-                                    avg >= 55 -> com.example.data.Difficulty.MODERATE
-                                    else -> com.example.data.Difficulty.FOUNDATION
-                                }
-                            }
                             Text(
-                                text = "Adaptive ladder: ${AdaptiveDifficultyEngine.nextRungLabel(nextDiff)}",
+                                text = "Active: ${nextPlan.activeUnit.subject.shortLabel} Ch ${nextPlan.activeUnit.unitNumber} • Lineup ${nextPlan.lineupIndex}/${nextPlan.totalUnits}",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "65% opens easy preview • 80% unlocks next chapter",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            DifficultyPill(nextDiff)
                         }
                     }
                 }
             }
 
-            // Search bar
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search unit or NCERT chapter...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = style.borderColor,
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("roadmap_search_input"),
-                )
-            }
-
-            // Subject Filter Chips
+            // Order toggle + Subject filter chips
             item {
                 Row(
                     modifier = Modifier
@@ -249,22 +220,42 @@ fun RoadmapScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
-                        selected = selectedSubject == null,
-                        onClick = { selectedSubject = null },
-                        label = { Text("All ($totalUnits)") },
+                        selected = !bySubjectMode && selectedSubject == null,
+                        onClick = {
+                            bySubjectMode = false
+                            selectedSubject = null
+                        },
+                        label = { Text("Lineup Order") },
                         shape = RoundedCornerShape(999.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                         ),
+                        modifier = Modifier.testTag("roadmap_mode_lineup"),
+                    )
+                    FilterChip(
+                        selected = bySubjectMode && selectedSubject == null,
+                        onClick = {
+                            bySubjectMode = true
+                            selectedSubject = null
+                        },
+                        label = { Text("By Subject") },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
+                        ),
+                        modifier = Modifier.testTag("roadmap_mode_subject"),
                     )
                     Subject.entries.forEach { subj ->
-                        val count = OfficialSyllabusCatalog.unitsForSubject(subj).size
-                        val done = OfficialSyllabusCatalog.unitsForSubject(subj).count { progressMap[it.id]?.completed == true }
+                        val units = OfficialSyllabusCatalog.unitsForSubject(subj)
+                        val done = units.count { lockStatuses[it.id] == UnitLockStatus.COMPLETED }
                         FilterChip(
                             selected = selectedSubject == subj,
-                            onClick = { selectedSubject = subj },
-                            label = { Text("${subj.shortLabel} $done/$count") },
+                            onClick = {
+                                selectedSubject = if (selectedSubject == subj) null else subj
+                            },
+                            label = { Text("${subj.shortLabel} $done/${units.size}") },
                             shape = RoundedCornerShape(999.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = style.subjectColor(subj),
@@ -277,14 +268,17 @@ fun RoadmapScreen(
             }
 
             // Unit Cards
-            items(filteredUnits, key = { it.id }) { unit ->
+            items(displayedUnits, key = { it.id }) { unit ->
                 val progress = progressMap[unit.id]
+                val status = lockStatuses[unit.id] ?: UnitLockStatus.LOCKED
                 val unitConcepts = conceptsByUnit[unit.id].orEmpty()
                 val expanded = expandedUnitId == unit.id
                 val isGeneratingThis = generatingUnitId == unit.id
 
                 RoadmapUnitCard(
                     unit = unit,
+                    status = status,
+                    lineupIndex = CurriculumSequencer.lineupPosition(unit),
                     progress = progress,
                     unitConcepts = unitConcepts,
                     allProgress = chapterProgress,
@@ -295,10 +289,16 @@ fun RoadmapScreen(
                         expandedUnitId = if (expanded) null else unit.id
                     },
                     onToggleDone = {
-                        onToggleCompleted(unit, !(progress?.completed ?: false))
+                        if (status == UnitLockStatus.ACTIVE || status == UnitLockStatus.COMPLETED) {
+                            onToggleCompleted(unit, status != UnitLockStatus.COMPLETED)
+                        }
                     },
-                    onTeachNext = { onTeachUnit(unit) },
-                    onQuizUnit = { onQuizUnit(unit, unitConcepts) },
+                    onTeachNext = {
+                        if (status != UnitLockStatus.LOCKED) onTeachUnit(unit)
+                    },
+                    onQuizUnit = {
+                        if (status != UnitLockStatus.LOCKED) onQuizUnit(unit, unitConcepts)
+                    },
                 )
             }
         }
@@ -309,6 +309,8 @@ fun RoadmapScreen(
 @Composable
 private fun RoadmapUnitCard(
     unit: SyllabusUnit,
+    status: UnitLockStatus,
+    lineupIndex: Int,
     progress: ChapterProgress?,
     unitConcepts: List<ConceptLesson>,
     allProgress: List<ChapterProgress>,
@@ -322,17 +324,41 @@ private fun RoadmapUnitCard(
 ) {
     val style = LocalQuantaStyle.current
     val accent = style.subjectColor(unit.subject)
-    val completed = progress?.completed == true
-    val mastery = (progress?.masteryScore ?: 0L).toInt()
-    val rung = AdaptiveDifficultyEngine.recommendedDifficultyForUnit(unit, progressMap, allProgress)
+    val mastery = CurriculumSequencer.effectiveMastery(unit, progressMap)
+    val isCompleted = status == UnitLockStatus.COMPLETED
+    val isActive = status == UnitLockStatus.ACTIVE
+    val isPreview = status == UnitLockStatus.PREVIEW_UNLOCKED
+    val isLocked = status == UnitLockStatus.LOCKED
+    val canToggleComplete = isActive || isCompleted
+
+    val rung = if (isPreview) {
+        Difficulty.FOUNDATION
+    } else {
+        AdaptiveDifficultyEngine.recommendedDifficultyForUnit(unit, progressMap, allProgress)
+    }
     val rememberedTopics = progress?.coveredTopicTitles.orEmpty()
+
+    val borderColor = when (status) {
+        UnitLockStatus.COMPLETED -> style.positiveColor.copy(alpha = 0.55f)
+        UnitLockStatus.ACTIVE -> accent.copy(alpha = 0.72f)
+        UnitLockStatus.PREVIEW_UNLOCKED -> style.warningColor.copy(alpha = 0.6f)
+        UnitLockStatus.LOCKED -> style.borderColor
+    }
+    val glowColor = when (status) {
+        UnitLockStatus.COMPLETED -> style.positiveColor.copy(alpha = 0.16f)
+        UnitLockStatus.ACTIVE -> accent.copy(alpha = 0.28f)
+        UnitLockStatus.PREVIEW_UNLOCKED -> style.warningColor.copy(alpha = 0.2f)
+        UnitLockStatus.LOCKED -> style.shadowColor
+    }
 
     QuantaCard(
         modifier = Modifier
             .fillMaxWidth()
+            .alpha(if (isLocked) 0.74f else 1f)
             .testTag("roadmap_unit_${unit.id}"),
-        borderColor = if (completed) style.positiveColor.copy(alpha = 0.55f) else style.borderColor,
-        glowColor = if (completed) style.positiveColor.copy(alpha = 0.18f) else style.shadowColor,
+        borderColor = borderColor,
+        elevationOverride = if (isActive) style.floatingElevation else style.cardElevation,
+        glowColor = glowColor,
         onClick = onToggleExpand,
     ) {
         Column(
@@ -342,25 +368,42 @@ private fun RoadmapUnitCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(
                     onClick = onToggleDone,
+                    enabled = canToggleComplete,
                     modifier = Modifier.testTag("roadmap_check_${unit.id}"),
                 ) {
                     Icon(
-                        imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = if (completed) "Mark incomplete" else "Mark complete",
-                        tint = if (completed) style.positiveColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = when (status) {
+                            UnitLockStatus.COMPLETED -> Icons.Rounded.CheckCircle
+                            UnitLockStatus.ACTIVE -> Icons.Rounded.RadioButtonUnchecked
+                            UnitLockStatus.PREVIEW_UNLOCKED -> Icons.Rounded.LockOpen
+                            UnitLockStatus.LOCKED -> Icons.Rounded.Lock
+                        },
+                        contentDescription = when (status) {
+                            UnitLockStatus.COMPLETED -> "Mark incomplete"
+                            UnitLockStatus.ACTIVE -> "Mark complete"
+                            UnitLockStatus.PREVIEW_UNLOCKED -> "Easy preview unlocked"
+                            UnitLockStatus.LOCKED -> "Chapter locked"
+                        },
+                        tint = when (status) {
+                            UnitLockStatus.COMPLETED -> style.positiveColor
+                            UnitLockStatus.ACTIVE -> accent
+                            UnitLockStatus.PREVIEW_UNLOCKED -> style.warningColor
+                            UnitLockStatus.LOCKED -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
+
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "Unit ${unit.unitNumber} • ${unit.title}",
+                            text = "#$lineupIndex • Ch ${unit.unitNumber} • ${unit.title}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
@@ -369,13 +412,23 @@ private fun RoadmapUnitCard(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                     }
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         SubjectPill(unit.subject)
                         ExamTagPill(unit.examTag)
                         DifficultyPill(rung)
+                        when (status) {
+                            UnitLockStatus.ACTIVE -> StatusBadge(text = "ACTIVE", color = accent, onColor = MaterialTheme.colorScheme.onPrimary)
+                            UnitLockStatus.PREVIEW_UNLOCKED -> StatusBadge(text = "EASY PREVIEW", color = style.warningColor, onColor = Color.Black)
+                            UnitLockStatus.COMPLETED -> StatusBadge(text = "MASTERED", color = style.positiveColor, onColor = Color.Black)
+                            UnitLockStatus.LOCKED -> StatusBadge(
+                                text = "LOCKED",
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                onColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Icon(
@@ -385,28 +438,21 @@ private fun RoadmapUnitCard(
                 )
             }
 
-            if (mastery > 0 || completed) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    LinearProgressIndicator(
-                        progress = { (mastery / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        color = if (completed) style.positiveColor else accent,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                    Text(
-                        text = "$mastery%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (completed) style.positiveColor else accent,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+            if (isActive || isCompleted || mastery > 0) {
+                DualThresholdProgressBar(
+                    masteryPercent = mastery,
+                    accentColor = accent,
+                    showLabels = isActive,
+                )
+            }
+
+            if (isLocked) {
+                val prevNum = (unit.unitNumber - 1).coerceAtLeast(1)
+                Text(
+                    text = "Reach 80% in ${unit.subject.shortLabel} Ch $prevNum to unlock",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             AnimatedVisibility(visible = expanded) {
@@ -475,7 +521,7 @@ private fun RoadmapUnitCard(
                     ) {
                         Button(
                             onClick = onTeachNext,
-                            enabled = !isGenerating,
+                            enabled = !isGenerating && !isLocked,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -490,13 +536,23 @@ private fun RoadmapUnitCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Crafting...")
+                            } else if (isLocked) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Locked")
                             } else {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Teach ${rung.label}")
+                                Text(
+                                    when {
+                                        isPreview -> "Preview Lesson"
+                                        isActive -> "Continue Lesson"
+                                        else -> "Revisit Lesson"
+                                    }
+                                )
                             }
                         }
-                        if (unitConcepts.isNotEmpty()) {
+                        if (!isLocked && unitConcepts.isNotEmpty()) {
                             OutlinedButton(
                                 onClick = onQuizUnit,
                                 shape = RoundedCornerShape(14.dp),
@@ -513,5 +569,25 @@ private fun RoadmapUnitCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusBadge(
+    text: String,
+    color: Color,
+    onColor: Color,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = color,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = onColor,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+        )
     }
 }

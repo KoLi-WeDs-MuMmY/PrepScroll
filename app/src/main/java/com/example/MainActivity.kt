@@ -78,8 +78,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.CachedThemePrefs
+import com.example.data.CurriculumSequencer
 import com.example.data.GeminiAiRepository
 import com.example.data.QuantaRepository
+import com.example.data.StudyRecallAlgorithm
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.data.UiState
@@ -244,7 +246,6 @@ private fun QuantaAppShell(
     val flashcardsState by studyViewModel.flashcardsState.collectAsStateWithLifecycle()
     val preferredAiModel by studyViewModel.preferredAiModel.collectAsStateWithLifecycle()
     val fallbackNotice by studyViewModel.fallbackNotice.collectAsStateWithLifecycle()
-    val selectedFilter by studyViewModel.selectedFilter.collectAsStateWithLifecycle()
     val isGeneratingFeed by studyViewModel.isGeneratingFeed.collectAsStateWithLifecycle()
     val isGeneratingNextPart by studyViewModel.isGeneratingNextPart.collectAsStateWithLifecycle()
     val generatingUnitId by studyViewModel.generatingUnitId.collectAsStateWithLifecycle()
@@ -263,7 +264,22 @@ private fun QuantaAppShell(
 
     val dueFlashcardsCount = remember(flashcards) { flashcards.count { it.isDue() } }
     val today = remember { studyViewModel.todayKey() }
+    val yesterday = remember { studyViewModel.yesterdayKey() }
     val dailyChallengeDoneToday = profile?.lastDailyChallengeDate == today
+
+    val nextLessonPlan = remember(chapterProgress, allConcepts) {
+        CurriculumSequencer.nextLessonPlan(chapterProgress, allConcepts)
+    }
+    val recapBlueprint = remember(dailyStats, allConcepts, attempts, chapterProgress, today, yesterday) {
+        StudyRecallAlgorithm.buildRecapBlueprint(
+            todayKey = today,
+            yesterdayKey = yesterday,
+            dailyStats = dailyStats,
+            concepts = allConcepts,
+            attempts = attempts,
+            progressList = chapterProgress,
+        )
+    }
 
     var currentTab by remember { mutableStateOf(AppTab.FEED) }
     var activeConceptId by remember { mutableStateOf<String?>(null) }
@@ -319,6 +335,17 @@ private fun QuantaAppShell(
             pastAttempts = attempts,
             allFlashcards = flashcards,
             onSavedXp = onQuizSavedNotice,
+        )
+    }
+
+    val launchRecapSession: () -> Unit = {
+        showFlashcards = false
+        activeConceptId = null
+        currentTab = AppTab.PRACTICE
+        quizViewModel.startRecapSession(
+            blueprint = recapBlueprint,
+            activePlan = nextLessonPlan,
+            allConcepts = allConcepts,
         )
     }
 
@@ -451,23 +478,20 @@ private fun QuantaAppShell(
                                         AppTab.FEED -> FeedScreen(
                                             conceptsState = conceptsState,
                                             profile = profile,
-                                            selectedFilter = selectedFilter,
+                                            chapterProgress = chapterProgress,
+                                            nextLessonPlan = nextLessonPlan,
+                                            recapBlueprint = recapBlueprint,
                                             isGenerating = isGeneratingFeed,
                                             currentTheme = cachedPrefs.themeMode,
                                             selectedAiModel = preferredAiModel,
                                             dueFlashcardsCount = dueFlashcardsCount,
                                             dailyChallengeDoneToday = dailyChallengeDoneToday,
-                                            onSelectFilter = studyViewModel::setFilter,
                                             onCycleTheme = cycleTheme,
                                             onOpenAiSwitcher = { showAiSwitcher = true },
+                                            onStartRecap = launchRecapSession,
                                             onStartDailyChallenge = launchDailyChallenge,
                                             onOpenFlashcards = { showFlashcards = true },
-                                            onGenerateFreshDrop = { studyViewModel.generateFreshConceptDrop() },
-                                            onRequestCustomTopic = { topic ->
-                                                studyViewModel.requestCustomConcept(topic) { newId ->
-                                                    activeConceptId = newId
-                                                }
-                                            },
+                                            onLoadNextGuidedLesson = { studyViewModel.generateNextGuidedLesson() },
                                             onOpenConcept = { concept -> activeConceptId = concept.id },
                                             onToggleBookmark = studyViewModel::toggleBookmark,
                                         )
@@ -479,11 +503,16 @@ private fun QuantaAppShell(
                                             dailyChallengeStreak = profile?.safeDailyChallengeStreak ?: 0L,
                                             dailyChallengeDoneToday = dailyChallengeDoneToday,
                                             dueFlashcardsCount = dueFlashcardsCount,
+                                            recapBlueprint = recapBlueprint,
+                                            onStartRecap = launchRecapSession,
+                                            onAcknowledgeRecap = quizViewModel::acknowledgeRecapSummary,
                                             onStartDailyChallenge = launchDailyChallenge,
                                             onOpenFlashcards = { showFlashcards = true },
                                             onStartMixedQuiz = { count, diff ->
-                                                val covered = allConcepts.filter { it.covered || it.watchedProgress >= 60L }
-                                                    .sortedBy { it.masteryScore }
+                                                val covered = recapBlueprint.suggestedQuizConcepts.ifEmpty {
+                                                    allConcepts.filter { it.covered || it.watchedProgress >= 60L }
+                                                        .sortedBy { it.masteryScore }
+                                                }
                                                 quizViewModel.startQuizForConcepts(
                                                     title = "Smart Mixed Drill",
                                                     mode = "MIXED",

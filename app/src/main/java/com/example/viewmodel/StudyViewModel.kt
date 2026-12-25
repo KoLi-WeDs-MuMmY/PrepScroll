@@ -6,6 +6,7 @@ import com.example.data.AdaptiveDifficultyEngine
 import com.example.data.AiModelOption
 import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
+import com.example.data.CurriculumSequencer
 import com.example.data.DailyStat
 import com.example.data.DoubtMessage
 import com.example.data.Flashcard
@@ -185,7 +186,7 @@ class StudyViewModel(
             conceptsState.collect { state ->
                 if (state is UiState.Success && state.data.isEmpty() && !autoSeeded && !_isGeneratingFeed.value) {
                     autoSeeded = true
-                    generateFreshConceptDrop(subjectHint = null, count = 4)
+                    generateNextGuidedLesson()
                 }
             }
         }
@@ -238,6 +239,48 @@ class StudyViewModel(
             themePreferences.setPreferredAiModel(option)
             repository.updatePreferences(preferredAiModel = option)
             _banner.value = StudyBanner("AI switched to Gemini ${option.label}")
+        }
+    }
+
+    fun generateNextGuidedLesson(onReady: ((String) -> Unit)? = null) {
+        if (_isGeneratingFeed.value) return
+        val existingConcepts = (conceptsState.value as? UiState.Success)?.data.orEmpty()
+        val allProgress = (chapterProgressState.value as? UiState.Success)?.data.orEmpty()
+        val plan = CurriculumSequencer.nextLessonPlan(allProgress, existingConcepts)
+        val coveredInUnit = allProgress.firstOrNull { it.unitId == plan.unit.id }?.coveredTopicTitles.orEmpty()
+        val existingTitles = existingConcepts.map { it.title }
+
+        viewModelScope.launch {
+            _isGeneratingFeed.value = true
+            _banner.value = null
+            val aiResult = aiRepository.generateUnitConcept(
+                unit = plan.unit,
+                targetDifficulty = plan.difficulty,
+                coveredTopicsInUnit = coveredInUnit,
+                existingTitles = existingTitles,
+            )
+            aiResult.onSuccess { draft ->
+                repository.saveGeneratedConcepts(listOf(draft))
+                    .onSuccess { ids ->
+                        val tag = if (plan.isPreviewTeaser) {
+                            "Easy Ch ${plan.unit.unitNumber} Preview"
+                        } else {
+                            "Ch ${plan.unit.unitNumber} • ${plan.difficulty.label}"
+                        }
+                        val suffix = fallbackNotice.value?.let { " • $it" }.orEmpty()
+                        _banner.value = StudyBanner("Next up ($tag): ${draft.title}$suffix")
+                        ids.firstOrNull()?.let { id -> onReady?.invoke(id) }
+                    }
+                    .onFailure { err ->
+                        _banner.value = StudyBanner(err.localizedMessage ?: "Failed to save next lesson.", isError = true)
+                    }
+            }.onFailure { err ->
+                _banner.value = StudyBanner(
+                    err.localizedMessage ?: "Gemini could not load the next lesson right now.",
+                    isError = true,
+                )
+            }
+            _isGeneratingFeed.value = false
         }
     }
 
@@ -457,6 +500,9 @@ class StudyViewModel(
                 watchedProgress = maxOf(pct, concept.watchedProgress.toInt()),
                 lastChapterIndex = chapterIndex,
             )
+            if (chapterIndex >= 1) {
+                repository.recordStudiedConceptToday(concept.id)
+            }
         }
     }
 
@@ -541,6 +587,7 @@ class StudyViewModel(
     }
 
     fun todayKey(): String = repository.todayKey()
+    fun yesterdayKey(): String = repository.yesterdayKey()
     fun recentDateKeys(days: Int): List<String> = repository.recentDateKeys(days)
     fun weekdayLabel(dateKey: String): String = repository.shortWeekdayLabel(dateKey)
 }

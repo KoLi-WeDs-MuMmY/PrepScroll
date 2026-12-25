@@ -170,6 +170,33 @@ class GeminiAiRepository(initialModel: AiModelOption = AiModelOption.HYDROGEN) {
         )
     )
 
+    private val recapBundleSchema = Schema.obj(
+        properties = mapOf(
+            "headline" to Schema.string(description = "Short motivating headline summarizing yesterday's recall session (max 60 chars)"),
+            "bullets" to Schema.array(
+                items = Schema.string(),
+                description = "Exactly 3 ultra-clear bullet takeaways refreshing what the student studied and correcting missed spots",
+            ),
+            "focusTip" to Schema.string(description = "One practical tip for today's study session"),
+            "questions" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "conceptTitle" to Schema.string(description = "Exact title of the studied topic or syllabus unit tested"),
+                        "subject" to Schema.enumeration(values = Subject.entries.map { it.name }),
+                        "examTag" to Schema.enumeration(values = ExamTag.entries.map { it.name }),
+                        "difficulty" to Schema.enumeration(values = Difficulty.entries.map { it.name }),
+                        "prompt" to Schema.string(description = "Clear JEE/NEET MCQ in plain unicode"),
+                        "options" to Schema.array(items = Schema.string(), description = "Exactly 4 distinct options"),
+                        "correctIndex" to Schema.integer(description = "Zero-based index 0..3"),
+                        "explanation" to Schema.string(description = "Concise step-by-step fix"),
+                        "shortcutTip" to Schema.string(description = "Snappy memory or elimination trick"),
+                    )
+                ),
+                description = "Exactly 5 weighted recall MCQs",
+            ),
+        )
+    )
+
     private fun jsonConfig(schema: Schema, maxTokens: Int, level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = schema
@@ -227,6 +254,11 @@ class GeminiAiRepository(initialModel: AiModelOption = AiModelOption.HYDROGEN) {
                 "quiz" -> Firebase.ai.generativeModel(
                     modelName = option.modelId,
                     generationConfig = jsonConfig(quizSchema, maxTokens = 8192, level = level),
+                    systemInstruction = conceptDropSystemInstruction,
+                )
+                "recap" -> Firebase.ai.generativeModel(
+                    modelName = option.modelId,
+                    generationConfig = jsonConfig(recapBundleSchema, maxTokens = 8192, level = level),
                     systemInstruction = conceptDropSystemInstruction,
                 )
                 else -> Firebase.ai.generativeModel(
@@ -512,6 +544,71 @@ class GeminiAiRepository(initialModel: AiModelOption = AiModelOption.HYDROGEN) {
         throw e
     } catch (e: Exception) {
         Log.e(TAG, "Daily challenge failed", e)
+        Result.failure(e)
+    }
+
+    suspend fun generateRecapBundle(
+        blueprint: RecapBlueprint,
+        activePlan: NextLessonPlan,
+        allConcepts: List<ConceptLesson>,
+    ): Result<Pair<AiRecapSummary, List<QuizQuestion>>> = try {
+        val prompt = buildString {
+            appendLine("Create a 2-minute '${blueprint.label}' bundle for a JEE & NEET student.")
+            appendLine("Return: headline, exactly 3 crisp recall bullets, 1 focusTip, and exactly 5 targeted MCQs.")
+            appendLine("STRICT SYLLABUS RULE: Stay 100% inside the official NTA JEE Main / NMC NEET UG syllabus.")
+            if (blueprint.yesterdayConcepts.isNotEmpty()) {
+                appendLine("Studied on ${blueprint.targetDateKey ?: "recent session"}:")
+                blueprint.yesterdayConcepts.take(6).forEach { c ->
+                    appendLine("- ${c.title} (${c.parsedSubject.name}, mastery ${c.masteryScore}%) | Core: ${c.keyTakeaway}")
+                }
+            }
+            if (blueprint.weakConcepts.isNotEmpty()) {
+                appendLine("Weak spots / missed topics (PRIORITIZE ~50% of questions here):")
+                blueprint.weakConcepts.take(5).forEach { c ->
+                    appendLine("- ${c.title} (${c.parsedSubject.name}, mastery ${c.masteryScore}%) | Trap: ${c.examTrap}")
+                }
+            }
+            if (blueprint.missedPrompts.isNotEmpty()) {
+                appendLine("Recent question prompts the student got WRONG (create fresh variations testing the SAME concept):")
+                blueprint.missedPrompts.take(4).forEach { p -> appendLine("- $p") }
+            }
+            appendLine("Current sequential lineup unit: ${activePlan.unit.id} (${activePlan.unit.title}, ${activePlan.unit.subject.name}, target difficulty ${activePlan.difficulty.name}).")
+            if (activePlan.isPreviewTeaser) {
+                appendLine("Include 1 easy FOUNDATION preview question introducing ${activePlan.unit.title}.")
+            }
+            appendLine("Include 5 MCQs with 4 options each, correctIndex 0..3, concise explanation, shortcutTip, plain Unicode math symbols.")
+        }
+        val raw = streamJson("recap", prompt)
+        if (raw.isBlank()) {
+            Result.failure(IllegalStateException("Gemini returned an empty recap."))
+        } else {
+            val obj = JSONObject(raw)
+            val bulletsArr = obj.optJSONArray("bullets")
+            val bullets = buildList {
+                if (bulletsArr != null) {
+                    for (i in 0 until bulletsArr.length().coerceAtMost(4)) {
+                        val b = bulletsArr.optString(i).trim()
+                        if (b.isNotEmpty()) add(b)
+                    }
+                }
+            }.ifEmpty {
+                listOf("Review your key formulas from ${activePlan.unit.title} before diving into new problems.")
+            }
+            val summary = AiRecapSummary(
+                headline = obj.optString("headline", blueprint.label).take(90),
+                bullets = bullets,
+                focusTip = obj.optString("focusTip", "Slow down on signs, units, and boundary conditions.").take(220),
+            )
+            val questionsResult = parseQuizQuestions(raw, allConcepts)
+            questionsResult.map { summary to it }
+        }
+    } catch (e: TimeoutCancellationException) {
+        Log.e(TAG, "Recap generation timed out", e)
+        Result.failure(IllegalStateException("Recap generation timed out. Please try again."))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Recap generation failed", e)
         Result.failure(e)
     }
 

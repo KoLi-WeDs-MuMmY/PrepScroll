@@ -41,7 +41,9 @@ class LocalStudyStore(private val context: Context) {
         val updated = if (idx >= 0) {
             current[idx].copy(
                 completed = completed,
-                masteryScore = if (completed) maxOf(current[idx].masteryScore, 75L) else current[idx].masteryScore,
+                masteryScore = if (completed) {
+                    maxOf(current[idx].masteryScore, CurriculumSequencer.UNLOCK_THRESHOLD.toLong())
+                } else current[idx].masteryScore,
             )
         } else {
             ChapterProgress(
@@ -50,7 +52,7 @@ class LocalStudyStore(private val context: Context) {
                 unitId = unit.id,
                 subject = unit.subject.name,
                 currentDifficulty = Difficulty.FOUNDATION.name,
-                masteryScore = if (completed) 75L else 0L,
+                masteryScore = if (completed) CurriculumSequencer.UNLOCK_THRESHOLD.toLong() else 0L,
                 completed = completed,
             )
         }

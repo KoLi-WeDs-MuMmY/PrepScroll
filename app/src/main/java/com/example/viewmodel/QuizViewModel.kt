@@ -3,14 +3,17 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdaptiveDifficultyEngine
+import com.example.data.AiRecapSummary
 import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
 import com.example.data.Difficulty
 import com.example.data.Flashcard
 import com.example.data.GeminiAiRepository
+import com.example.data.NextLessonPlan
 import com.example.data.QuantaRepository
 import com.example.data.QuizAttempt
 import com.example.data.QuizQuestion
+import com.example.data.RecapBlueprint
 import com.example.data.UserProfile
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,6 +38,8 @@ sealed interface QuizSessionState {
         val comboStreak: Int = 0,
         val elapsedSeconds: Int = 0,
         val countdownSeconds: Int? = null,
+        val recapSummary: AiRecapSummary? = null,
+        val recapAcknowledged: Boolean = true,
     ) : QuizSessionState {
         val currentQuestion: QuizQuestion get() = questions[currentIndex]
         val scoreSoFar: Int
@@ -151,6 +156,42 @@ class QuizViewModel(
                 )
             }
         }
+    }
+
+    fun startRecapSession(
+        blueprint: RecapBlueprint,
+        activePlan: NextLessonPlan,
+        allConcepts: List<ConceptLesson>,
+    ) {
+        timerJob?.cancel()
+        viewModelScope.launch {
+            _sessionState.value = QuizSessionState.Generating(blueprint.label)
+            val result = aiRepository.generateRecapBundle(
+                blueprint = blueprint,
+                activePlan = activePlan,
+                allConcepts = allConcepts,
+            )
+            result.onSuccess { (summary, questions) ->
+                _sessionState.value = QuizSessionState.Active(
+                    title = blueprint.label,
+                    mode = "RECAP",
+                    difficultyLabel = activePlan.difficulty.name,
+                    questions = questions,
+                    recapSummary = summary,
+                    recapAcknowledged = false,
+                )
+                startTimer(onTimeExpired = null)
+            }.onFailure { err ->
+                _sessionState.value = QuizSessionState.Error(
+                    err.localizedMessage ?: "Could not generate recap right now."
+                )
+            }
+        }
+    }
+
+    fun acknowledgeRecapSummary() {
+        val current = _sessionState.value as? QuizSessionState.Active ?: return
+        _sessionState.value = current.copy(recapAcknowledged = true)
     }
 
     private fun startTimer(onTimeExpired: (() -> Unit)?) {

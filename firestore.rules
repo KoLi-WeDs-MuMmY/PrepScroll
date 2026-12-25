@@ -109,7 +109,7 @@ service cloud.firestore {
     function isValidQuizAttempt(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-        (data.mode in ['TOPIC', 'MIXED', 'DAILY']) &&
+        (data.mode in ['TOPIC', 'MIXED', 'DAILY', 'RECAP']) &&
         data.subjects is list && data.subjects.size() <= 10 &&
         (data.subjects.size() == 0 || data.subjects[0] is string) &&
         data.conceptIds is list && data.conceptIds.size() <= 25 &&
@@ -133,6 +133,7 @@ service cloud.firestore {
         data.questionsSolved is int && data.questionsSolved >= 0 && data.questionsSolved <= 2000 &&
         data.questionsCorrect is int && data.questionsCorrect >= 0 && data.questionsCorrect <= data.questionsSolved &&
         data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 50000 &&
+        (!('studiedConceptIds' in data) || (data.studiedConceptIds is list && data.studiedConceptIds.size() <= 50 && (data.studiedConceptIds.size() == 0 || data.studiedConceptIds[0] is string))) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -279,7 +280,8 @@ service cloud.firestore {
           ]) &&
           incoming().keys().hasOnly([
             'userId', 'dateKey', 'studySeconds', 'conceptsCovered',
-            'questionsSolved', 'questionsCorrect', 'xpEarned', 'createdAt', 'updatedAt'
+            'questionsSolved', 'questionsCorrect', 'xpEarned',
+            'studiedConceptIds', 'createdAt', 'updatedAt'
           ]) &&
           isValidDailyStat(incoming(), userId, dateKey);
 
@@ -291,7 +293,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'studySeconds', 'conceptsCovered', 'questionsSolved',
-            'questionsCorrect', 'xpEarned', 'updatedAt'
+            'questionsCorrect', 'xpEarned', 'studiedConceptIds', 'updatedAt'
           ]);
 
         allow delete: if false;

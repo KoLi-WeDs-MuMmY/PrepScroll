@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,37 +22,28 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,74 +53,70 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AiModelOption
+import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
-import com.example.data.ConceptType
+import com.example.data.CurriculumSequencer
+import com.example.data.NextLessonPlan
+import com.example.data.RecapBlueprint
 import com.example.data.Subject
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UserProfile
 import com.example.ui.components.AiModelBadgeChip
 import com.example.ui.components.ConceptVideoCard
+import com.example.ui.components.DifficultyPill
+import com.example.ui.components.DualThresholdProgressBar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExamTagPill
 import com.example.ui.components.QuantaCard
 import com.example.ui.components.ShimmerConceptCard
 import com.example.ui.components.SubjectPill
 import com.example.ui.components.SubjectThumbnailImage
+import com.example.ui.components.YesterdayRecapCard
 import com.example.ui.components.dotMatrixBackground
 import com.example.ui.theme.LocalQuantaStyle
-import com.example.viewmodel.FeedFilter
 
 @Composable
 fun FeedScreen(
     conceptsState: UiState<List<ConceptLesson>>,
     profile: UserProfile?,
-    selectedFilter: FeedFilter,
+    chapterProgress: List<ChapterProgress>,
+    nextLessonPlan: NextLessonPlan,
+    recapBlueprint: RecapBlueprint,
     isGenerating: Boolean,
     currentTheme: ThemeMode,
     selectedAiModel: AiModelOption,
     dueFlashcardsCount: Int,
     dailyChallengeDoneToday: Boolean,
-    onSelectFilter: (FeedFilter) -> Unit,
     onCycleTheme: () -> Unit,
     onOpenAiSwitcher: () -> Unit,
+    onStartRecap: () -> Unit,
     onStartDailyChallenge: () -> Unit,
     onOpenFlashcards: () -> Unit,
-    onGenerateFreshDrop: () -> Unit,
-    onRequestCustomTopic: (String) -> Unit,
+    onLoadNextGuidedLesson: () -> Unit,
     onOpenConcept: (ConceptLesson) -> Unit,
     onToggleBookmark: (ConceptLesson) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var topicQuery by remember { mutableStateOf("") }
     val style = LocalQuantaStyle.current
-
     val allConcepts = (conceptsState as? UiState.Success)?.data.orEmpty()
-    val filteredConcepts = remember(allConcepts, selectedFilter) {
-        when (selectedFilter) {
-            FeedFilter.ALL -> allConcepts
-            FeedFilter.PHYSICS -> allConcepts.filter { it.parsedSubject == Subject.PHYSICS }
-            FeedFilter.CHEMISTRY -> allConcepts.filter { it.parsedSubject == Subject.CHEMISTRY }
-            FeedFilter.MATHS -> allConcepts.filter { it.parsedSubject == Subject.MATHS }
-            FeedFilter.BIOLOGY -> allConcepts.filter { it.parsedSubject == Subject.BIOLOGY }
-            FeedFilter.SERIES -> allConcepts.filter { it.parsedConceptType == ConceptType.SERIES_PART }
-            FeedFilter.MICRO -> allConcepts.filter { it.parsedConceptType == ConceptType.MICRO }
-        }
+
+    val orderedConcepts = remember(allConcepts, chapterProgress) {
+        CurriculumSequencer.orderConceptsForGuidedFeed(allConcepts, chapterProgress)
     }
 
-    val heroConcept = remember(filteredConcepts) {
-        filteredConcepts.firstOrNull { !it.covered } ?: filteredConcepts.firstOrNull()
+    val heroConcept = remember(orderedConcepts) {
+        orderedConcepts.firstOrNull { !it.covered } ?: orderedConcepts.firstOrNull()
     }
-    val feedList = remember(filteredConcepts, heroConcept) {
-        if (heroConcept != null && filteredConcepts.size > 1) {
-            filteredConcepts.filter { it.id != heroConcept.id }
+    val feedList = remember(orderedConcepts, heroConcept) {
+        if (heroConcept != null && orderedConcepts.size > 1) {
+            orderedConcepts.filter { it.id != heroConcept.id }
         } else {
-            filteredConcepts
+            orderedConcepts
         }
     }
 
@@ -138,7 +124,7 @@ fun FeedScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .dotMatrixBackground()
+            .dotMatrixBackground(),
     ) {
         val columns = when {
             maxWidth >= 960.dp -> 3
@@ -188,7 +174,7 @@ fun FeedScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = currentTheme.label,
+                            text = "Guided Stream • ${currentTheme.label}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -201,7 +187,6 @@ fun FeedScreen(
                         onClick = onOpenAiSwitcher,
                     )
 
-                    // Streak chip
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -226,7 +211,6 @@ fun FeedScreen(
                         }
                     }
 
-                    // Quick theme cycler
                     IconButton(
                         onClick = onCycleTheme,
                         modifier = Modifier.testTag("quick_theme_cycle_btn"),
@@ -240,130 +224,23 @@ fun FeedScreen(
                 }
             }
 
-            // Custom topic generator search bar (full span)
+            // Yesterday's Quick Recap Hero Card
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = topicQuery,
-                        onValueChange = { topicQuery = it },
-                        placeholder = {
-                            Text(
-                                "Ask Gemini to teach any topic...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = style.borderColor,
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (topicQuery.trim().length >= 3 && !isGenerating) {
-                                    onRequestCustomTopic(topicQuery.trim())
-                                    topicQuery = ""
-                                }
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("custom_topic_input"),
-                    )
-
-                    Button(
-                        onClick = {
-                            if (topicQuery.trim().length >= 3) {
-                                onRequestCustomTopic(topicQuery.trim())
-                                topicQuery = ""
-                            } else {
-                                onGenerateFreshDrop()
-                            }
-                        },
-                        enabled = !isGenerating,
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 15.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("fresh_drop_btn"),
-                    ) {
-                        if (isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (topicQuery.trim().length >= 3) "Teach" else "Drop",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
+                YesterdayRecapCard(
+                    blueprint = recapBlueprint,
+                    onStartRecap = onStartRecap,
+                    cardTestTag = "feed_recap_card",
+                    buttonTestTag = "start_recap_btn",
+                )
             }
 
-            // Mixed subject / format filter chips (NO JEE/NEET toggle!)
+            // Active Chapter Lineup Progress Strip (replaces manual search & filter chips)
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FeedFilter.entries.forEach { filter ->
-                        val selected = filter == selectedFilter
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectFilter(filter) },
-                            label = {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                )
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                labelColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = style.borderColor,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}"),
-                        )
-                    }
-                }
+                ActiveLineupProgressStrip(
+                    plan = nextLessonPlan,
+                    isGenerating = isGenerating,
+                    onLoadNext = onLoadNextGuidedLesson,
+                )
             }
 
             // Floating Daily Sprint & Formula Deck quick-action strip
@@ -502,14 +379,14 @@ fun FeedScreen(
                     EmptyStateCard(
                         title = "Feed couldn't load",
                         description = conceptsState.message,
-                        actionLabel = "Generate Fresh Drop",
-                        onAction = onGenerateFreshDrop,
+                        actionLabel = "Load Next Guided Lesson",
+                        onAction = onLoadNextGuidedLesson,
                         icon = Icons.Rounded.Refresh,
                     )
                 }
             }
 
-            // Shimmer loading state when generating or initial load
+            // Shimmer / generating status banner
             if (isGenerating || conceptsState is UiState.Loading) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Surface(
@@ -529,9 +406,14 @@ fun FeedScreen(
                             )
                             Text(
                                 text = if (isGenerating) {
-                                    "Gemini is crafting brand-new JEE & NEET concepts..."
+                                    val tag = if (nextLessonPlan.isPreviewTeaser) {
+                                        "easy Ch ${nextLessonPlan.unit.unitNumber} preview"
+                                    } else {
+                                        "${nextLessonPlan.unit.subject.shortLabel} Ch ${nextLessonPlan.unit.unitNumber}"
+                                    }
+                                    "Crafting your next guided lesson ($tag)..."
                                 } else {
-                                    "Syncing your concept library..."
+                                    "Syncing your guided syllabus stream..."
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -544,31 +426,33 @@ fun FeedScreen(
                 }
             }
 
-            // Empty filtered state
-            if (conceptsState is UiState.Success && !isGenerating && filteredConcepts.isEmpty()) {
+            // Empty library state
+            if (conceptsState is UiState.Success && !isGenerating && orderedConcepts.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     EmptyStateCard(
-                        title = "No concepts in ${selectedFilter.label} yet",
-                        description = "Tap below to drop fresh ${selectedFilter.label} micro-lessons crafted by Gemini.",
-                        actionLabel = "Drop Fresh Concepts",
-                        onAction = onGenerateFreshDrop,
+                        title = "Starting at ${nextLessonPlan.activeUnit.subject.shortLabel} Ch ${nextLessonPlan.activeUnit.unitNumber}",
+                        description = "Tap below to load your very first sequential lesson in ${nextLessonPlan.activeUnit.title}.",
+                        actionLabel = "Start Chapter ${nextLessonPlan.activeUnit.unitNumber}",
+                        onAction = onLoadNextGuidedLesson,
                     )
                 }
             }
 
             // Featured hero spotlight card (full span)
-            if (heroConcept != null && (selectedFilter == FeedFilter.ALL || filteredConcepts.size == 1)) {
+            if (heroConcept != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
+                    val heroIsPreview = CurriculumSequencer.isPreviewConcept(heroConcept, chapterProgress)
                     HeroConceptSpotlight(
                         concept = heroConcept,
+                        isPreviewTeaser = heroIsPreview,
                         onPlay = { onOpenConcept(heroConcept) },
-                        onSurpriseNew = onGenerateFreshDrop,
+                        onNextGuided = onLoadNextGuidedLesson,
                     )
                 }
             }
 
             // Section header
-            if (feedList.isNotEmpty() && filteredConcepts.size > 1) {
+            if (feedList.isNotEmpty() && orderedConcepts.size > 1) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         modifier = Modifier
@@ -578,12 +462,12 @@ fun FeedScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (selectedFilter == FeedFilter.ALL) "Up Next in Your Stream" else "${selectedFilter.label} Stream",
+                            text = "Sequential Queue",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "${filteredConcepts.size} lessons",
+                            text = "${orderedConcepts.size} lessons",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -591,48 +475,229 @@ fun FeedScreen(
                 }
             }
 
-            // Video Grid
+            // Guided Video Grid
             items(
-                items = if (selectedFilter == FeedFilter.ALL && filteredConcepts.size > 1) feedList else filteredConcepts,
+                items = if (orderedConcepts.size > 1) feedList else orderedConcepts,
                 key = { it.id },
             ) { concept ->
-                ConceptVideoCard(
-                    concept = concept,
-                    onWatchClick = { onOpenConcept(concept) },
-                    onBookmarkClick = { onToggleBookmark(concept) },
-                )
+                val isPreview = CurriculumSequencer.isPreviewConcept(concept, chapterProgress)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isPreview) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = style.warningColor.copy(alpha = 0.16f),
+                            border = BorderStroke(0.75.dp, style.warningColor.copy(alpha = 0.5f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LockOpen,
+                                    contentDescription = "Preview unlocked",
+                                    tint = style.warningColor,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "PREVIEW • Ch ${concept.resolvedSyllabusUnit.unitNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = style.warningColor,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                    ConceptVideoCard(
+                        concept = concept,
+                        onWatchClick = { onOpenConcept(concept) },
+                        onBookmarkClick = { onToggleBookmark(concept) },
+                    )
+                }
             }
 
-            // Bottom "Load More Fresh Concepts" action card
-            if (filteredConcepts.isNotEmpty()) {
+            // Bottom "Continue Guided Stream" card
+            if (orderedConcepts.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
+                    val nextLabel = if (nextLessonPlan.isPreviewTeaser) {
+                        "Preview Easy Lesson • ${nextLessonPlan.unit.subject.shortLabel} Ch ${nextLessonPlan.unit.unitNumber}"
+                    } else {
+                        "Continue Guided Stream → Next Lesson"
+                    }
                     QuantaCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("load_more_concepts_card"),
-                        onClick = { if (!isGenerating) onGenerateFreshDrop() },
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            .testTag("guided_next_lesson_btn"),
+                        onClick = { if (!isGenerating) onLoadNextGuidedLesson() },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(20.dp),
+                                .padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Shuffle,
+                                imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = if (isGenerating) "Crafting fresh batch..." else "Drop 4 More Unseen Concepts",
+                                text = if (isGenerating) "Loading next sequential lesson..." else nextLabel,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveLineupProgressStrip(
+    plan: NextLessonPlan,
+    isGenerating: Boolean,
+    onLoadNext: () -> Unit,
+) {
+    val style = LocalQuantaStyle.current
+    val active = plan.activeUnit
+    val accent = style.subjectColor(active.subject)
+    val nextInSubject = remember(active.id) { CurriculumSequencer.nextUnitInSubject(active) }
+
+    QuantaCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_lineup_strip"),
+        borderColor = accent.copy(alpha = 0.45f),
+        elevationOverride = style.cardElevation + 3.dp,
+        glowColor = accent.copy(alpha = 0.18f),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TrendingUp,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Lineup ${plan.lineupIndex}/${plan.totalUnits} • ${active.subject.shortLabel} Ch ${active.unitNumber}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                DifficultyPill(plan.difficulty)
+            }
+
+            Text(
+                text = active.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            DualThresholdProgressBar(
+                masteryPercent = plan.activeMastery,
+                accentColor = accent,
+                showLabels = true,
+            )
+
+            val statusText = when {
+                plan.activeMastery >= CurriculumSequencer.UNLOCK_THRESHOLD ->
+                    "Chapter mastered! Next unit unlocked in your lineup."
+                plan.activeMastery >= CurriculumSequencer.PREVIEW_THRESHOLD ->
+                    "65%+ reached! Easy Ch ${nextInSubject?.unitNumber ?: active.unitNumber + 1} preview teasers are woven in."
+                else ->
+                    "Focused mode: all new lessons stay inside Ch ${active.unitNumber} until 65%."
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (nextInSubject != null) {
+                val teaserOpen = plan.activeMastery >= CurriculumSequencer.PREVIEW_THRESHOLD
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (teaserOpen) {
+                        style.warningColor.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (teaserOpen) style.warningColor.copy(alpha = 0.45f) else style.borderColor,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (teaserOpen) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                            contentDescription = if (teaserOpen) "Preview unlocked" else "Locked chapter",
+                            tint = if (teaserOpen) style.warningColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (teaserOpen) {
+                                "Easy preview open: Ch ${nextInSubject.unitNumber} • ${nextInSubject.title}"
+                            } else {
+                                "Locked next: Ch ${nextInSubject.unitNumber} • ${nextInSubject.title}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (teaserOpen) style.warningColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (plan.isPreviewTeaser && !isGenerating) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = style.warningColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onLoadNext),
+                            ) {
+                                Text(
+                                    text = "Teaser",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -644,8 +709,9 @@ fun FeedScreen(
 @Composable
 private fun HeroConceptSpotlight(
     concept: ConceptLesson,
+    isPreviewTeaser: Boolean,
     onPlay: () -> Unit,
-    onSurpriseNew: () -> Unit,
+    onNextGuided: () -> Unit,
 ) {
     val style = LocalQuantaStyle.current
     val subjectAccent = style.subjectColor(concept.parsedSubject)
@@ -659,7 +725,7 @@ private fun HeroConceptSpotlight(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(style.cardCornerRadius))
+                .clip(RoundedCornerShape(style.cardCornerRadius)),
         ) {
             SubjectThumbnailImage(
                 subject = concept.parsedSubject,
@@ -675,7 +741,7 @@ private fun HeroConceptSpotlight(
                             0.35f to Color.Black.copy(alpha = 0.35f),
                             1.0f to Color.Black.copy(alpha = 0.88f),
                         )
-                    )
+                    ),
             )
             Row(
                 modifier = Modifier
@@ -686,12 +752,16 @@ private fun HeroConceptSpotlight(
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isPreviewTeaser) style.warningColor else MaterialTheme.colorScheme.primary,
                 ) {
                     Text(
-                        text = if (concept.covered) "REWATCH PICK" else "UP NEXT FOR YOU",
+                        text = when {
+                            isPreviewTeaser -> "PREVIEW • CH ${concept.resolvedSyllabusUnit.unitNumber}"
+                            concept.covered -> "REWATCH PICK"
+                            else -> "ACTIVE CHAPTER"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = if (isPreviewTeaser) Color.Black else MaterialTheme.colorScheme.onPrimary,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     )
@@ -743,7 +813,7 @@ private fun HeroConceptSpotlight(
                         modifier = Modifier
                             .height(48.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onSurpriseNew),
+                            .clickable(onClick = onNextGuided),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp),
@@ -752,7 +822,7 @@ private fun HeroConceptSpotlight(
                         ) {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = subjectAccent, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "New Drop",
+                                text = "Next Lesson",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color.White,
                             )

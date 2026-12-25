@@ -300,9 +300,12 @@ data class DailyStat(
     val questionsSolved: Long = 0L,
     val questionsCorrect: Long = 0L,
     val xpEarned: Long = 0L,
+    val studiedConceptIds: List<String>? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+    val safeStudiedConceptIds: List<String> get() = studiedConceptIds.orEmpty()
+}
 
 data class QuizQuestion(
     val id: String,

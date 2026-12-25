@@ -59,16 +59,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AiRecapSummary
 import com.example.data.ConceptLesson
 import com.example.data.Difficulty
 import com.example.data.QuizAttempt
+import com.example.data.RecapBlueprint
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExamTagPill
 import com.example.ui.components.QuantaCard
 import com.example.ui.components.SubjectPill
+import com.example.ui.components.YesterdayRecapCard
 import com.example.ui.components.dotMatrixBackground
 import com.example.ui.theme.LocalQuantaStyle
 import com.example.viewmodel.QuizSessionState
+import androidx.compose.material.icons.rounded.HistoryEdu
 
 @Composable
 fun PracticeScreen(
@@ -78,6 +82,9 @@ fun PracticeScreen(
     dailyChallengeStreak: Long,
     dailyChallengeDoneToday: Boolean,
     dueFlashcardsCount: Int,
+    recapBlueprint: RecapBlueprint,
+    onStartRecap: () -> Unit,
+    onAcknowledgeRecap: () -> Unit,
     onStartDailyChallenge: () -> Unit,
     onOpenFlashcards: () -> Unit,
     onStartMixedQuiz: (Int, Difficulty?) -> Unit,
@@ -132,12 +139,24 @@ fun PracticeScreen(
             }
 
             is QuizSessionState.Active -> {
-                ActiveQuizView(
-                    state = sessionState,
-                    onSelectAnswer = onSelectAnswer,
-                    onNextOrFinish = onNextOrFinish,
-                    onExit = onExitQuiz,
-                )
+                val summary = sessionState.recapSummary
+                if (summary != null && !sessionState.recapAcknowledged) {
+                    RecapSummaryIntroView(
+                        title = sessionState.title,
+                        summary = summary,
+                        blueprint = recapBlueprint,
+                        questionCount = sessionState.questions.size,
+                        onStartDrill = onAcknowledgeRecap,
+                        onExit = onExitQuiz,
+                    )
+                } else {
+                    ActiveQuizView(
+                        state = sessionState,
+                        onSelectAnswer = onSelectAnswer,
+                        onNextOrFinish = onNextOrFinish,
+                        onExit = onExitQuiz,
+                    )
+                }
             }
 
             is QuizSessionState.Completed -> {
@@ -193,6 +212,16 @@ fun PracticeScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+
+                    // Yesterday's Quick Recap Hero Card
+                    item {
+                        YesterdayRecapCard(
+                            blueprint = recapBlueprint,
+                            onStartRecap = onStartRecap,
+                            cardTestTag = "practice_recap_card",
+                            buttonTestTag = "practice_start_recap_btn",
+                        )
                     }
 
                     // Daily Timed Micro-Challenge Hero Card
@@ -342,7 +371,7 @@ fun PracticeScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = "${coveredConcepts.size} covered topics ready • Weighted to weak spots",
+                                                text = "Weighted recall: 50% weak • 30% yesterday • 20% active/preview",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                                             )
@@ -910,6 +939,169 @@ private fun CompletedQuizView(
                         ) {
                             Text("New Quiz")
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecapSummaryIntroView(
+    title: String,
+    summary: AiRecapSummary,
+    blueprint: RecapBlueprint,
+    questionCount: Int,
+    onStartDrill: () -> Unit,
+    onExit: () -> Unit,
+) {
+    val style = LocalQuantaStyle.current
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 720.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(onClick = onExit) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Exit recap")
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Spacer(modifier = Modifier.size(48.dp))
+            }
+        }
+
+        item {
+            QuantaCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+                elevationOverride = style.floatingElevation,
+                glowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                            modifier = Modifier.size(42.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.HistoryEdu,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = summary.headline,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            if (blueprint.hasPriorStudy) {
+                                val mins = (blueprint.studySeconds / 60L).coerceAtLeast(if (blueprint.studySeconds > 0L) 1L else 0L)
+                                Text(
+                                    text = "${mins}m studied • ${blueprint.yesterdayConcepts.size} topics • ${blueprint.accuracyPercent}% accuracy",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    summary.bullets.forEachIndexed { idx, bullet ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(0.75.dp, style.borderColor),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = bullet,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+
+                    if (summary.focusTip.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = summary.focusTip,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onStartDrill,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("recap_start_drill_btn"),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Start $questionCount-Q Recall Drill", fontWeight = FontWeight.Bold)
                     }
                 }
             }

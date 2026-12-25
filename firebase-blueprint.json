@@ -72,7 +72,7 @@
       "properties": {
         "userId": { "type": "string" },
         "title": { "type": "string" },
-        "mode": { "type": "string", "enum": ["TOPIC", "MIXED", "DAILY"] },
+        "mode": { "type": "string", "enum": ["TOPIC", "MIXED", "DAILY", "RECAP"] },
         "subjects": { "type": "array" },
         "conceptIds": { "type": "array" },
         "difficulty": { "type": "string", "enum": ["FOUNDATION", "MODERATE", "ADVANCED", "MIXED"] },
@@ -97,6 +97,7 @@
         "questionsSolved": { "type": "integer" },
         "questionsCorrect": { "type": "integer" },
         "xpEarned": { "type": "integer" },
+        "studiedConceptIds": { "type": "array", "description": "Optional IDs of concepts opened or covered on this date for Yesterday's Quick Recap." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
