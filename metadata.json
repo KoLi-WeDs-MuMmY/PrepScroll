@@ -1,0 +1,6 @@
+{
+  "name": "Quanta",
+  "description": "YouTube-style adaptive JEE and NEET micro-concept learning app powered by Gemini with covered-topic quizzes, study stats, cloud sync, and 3 themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

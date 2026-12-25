@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile, theme preferences, streaks, XP, and cumulative stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown in profile and greetings." },
+        "email": { "type": "string", "description": "Optional account email address." },
+        "photoUrl": { "type": "string", "description": "Optional avatar photo URL." },
+        "themeMode": { "type": "string", "enum": ["AMOLED_VOID", "WARM_PAPER", "PLAYFUL_BENTO"] },
+        "dynamicAccent": { "type": "boolean", "description": "Whether AMOLED Void uses dynamic system accent." },
+        "narrationEnabled": { "type": "boolean", "description": "Whether voice narration auto-plays on Watch Player." },
+        "totalXp": { "type": "integer", "description": "Cumulative XP earned." },
+        "currentStreak": { "type": "integer", "description": "Current daily study streak." },
+        "longestStreak": { "type": "integer", "description": "Longest daily study streak achieved." },
+        "totalStudySeconds": { "type": "integer", "description": "Cumulative study duration in seconds." },
+        "totalQuestionsSolved": { "type": "integer", "description": "Total quiz MCQs attempted." },
+        "totalQuestionsCorrect": { "type": "integer", "description": "Total quiz MCQs answered correctly." },
+        "conceptsCoveredCount": { "type": "integer", "description": "Count of covered concepts." },
+        "lastActiveDate": { "type": "string", "description": "Last active calendar date in yyyy-MM-dd." },
+        "unlockedBadges": { "type": "array", "description": "IDs of unlocked achievement badges." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "themeMode", "dynamicAccent", "narrationEnabled", "totalXp", "currentStreak", "longestStreak", "totalStudySeconds", "totalQuestionsSolved", "totalQuestionsCorrect", "conceptsCoveredCount", "lastActiveDate", "unlockedBadges", "createdAt", "updatedAt"]
+    },
+    "ConceptLesson": {
+      "title": "ConceptLesson",
+      "description": "Gemini-generated JEE or NEET micro-concept or series part with chapters, progress, and mastery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "subject": { "type": "string", "enum": ["PHYSICS", "CHEMISTRY", "MATHS", "BIOLOGY"] },
+        "examTag": { "type": "string", "enum": ["JEE", "NEET", "BOTH"] },
+        "conceptType": { "type": "string", "enum": ["MICRO", "SERIES_PART"] },
+        "seriesName": { "type": "string" },
+        "partNumber": { "type": "integer" },
+        "totalParts": { "type": "integer" },
+        "difficulty": { "type": "string", "enum": ["FOUNDATION", "MODERATE", "ADVANCED"] },
+        "estimatedMinutes": { "type": "integer" },
+        "xpReward": { "type": "integer" },
+        "keyTakeaway": { "type": "string" },
+        "examTrap": { "type": "string" },
+        "memoryHook": { "type": "string" },
+        "formulas": { "type": "array" },
+        "chapters": { "type": "array" },
+        "watchedProgress": { "type": "integer" },
+        "lastChapterIndex": { "type": "integer" },
+        "covered": { "type": "boolean" },
+        "liked": { "type": "boolean" },
+        "bookmarked": { "type": "boolean" },
+        "masteryScore": { "type": "integer" },
+        "quizAttemptsCount": { "type": "integer" },
+        "sourcePrompt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "subtitle", "subject", "examTag", "conceptType", "seriesName", "partNumber", "totalParts", "difficulty", "estimatedMinutes", "xpReward", "keyTakeaway", "examTrap", "memoryHook", "formulas", "chapters", "watchedProgress", "lastChapterIndex", "covered", "liked", "bookmarked", "masteryScore", "quizAttemptsCount", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Completed MCQ quiz attempt linked strictly to covered concepts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["TOPIC", "MIXED"] },
+        "subjects": { "type": "array" },
+        "conceptIds": { "type": "array" },
+        "difficulty": { "type": "string", "enum": ["FOUNDATION", "MODERATE", "ADVANCED", "MIXED"] },
+        "score": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "timeSpentSeconds": { "type": "integer" },
+        "questionSummaries": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "mode", "subjects", "conceptIds", "difficulty", "score", "totalQuestions", "xpEarned", "timeSpentSeconds", "questionSummaries", "createdAt"]
+    },
+    "DailyStat": {
+      "title": "DailyStat",
+      "description": "Per-day aggregated study activity driving heatmaps and weekly charts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "studySeconds": { "type": "integer" },
+        "conceptsCovered": { "type": "integer" },
+        "questionsSolved": { "type": "integer" },
+        "questionsCorrect": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "dateKey", "studySeconds", "conceptsCovered", "questionsSolved", "questionsCorrect", "xpEarned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, preferences, XP, streaks, and cumulative stats."
+    },
+    "/users/{userId}/concepts/{conceptId}": {
+      "schema": { "$ref": "#/entities/ConceptLesson" },
+      "description": "Generated micro-concepts and series chapters saved to the user's feed and library."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Completed practice quiz records for covered topics."
+    },
+    "/users/{userId}/dailyStats/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyStat" },
+      "description": "Daily study metrics keyed by yyyy-MM-dd."
+    }
+  }
+}
