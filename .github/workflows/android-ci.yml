@@ -42,7 +42,25 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          mkdir -p "$SDK_ROOT"
+          if [ ! -d "$SDK_ROOT" ]; then
+            if [ -w "$(dirname "$SDK_ROOT")" ]; then
+              mkdir -p "$SDK_ROOT"
+            else
+              sudo mkdir -p "$SDK_ROOT"
+            fi
+          fi
+
+          SUDO=""
+          if [ ! -w "$SDK_ROOT" ] \
+            || { [ -e "${SDK_ROOT}/licenses" ] && [ ! -w "${SDK_ROOT}/licenses" ]; } \
+            || { [ -e "${SDK_ROOT}/platforms" ] && [ ! -w "${SDK_ROOT}/platforms" ]; } \
+            || { [ -e "${SDK_ROOT}/build-tools" ] && [ ! -w "${SDK_ROOT}/build-tools" ]; } \
+            || { [ -e "${SDK_ROOT}/platform-tools" ] && [ ! -w "${SDK_ROOT}/platform-tools" ]; }; then
+            if command -v sudo >/dev/null 2>&1; then
+              SUDO="sudo"
+            fi
+          fi
+
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
@@ -51,7 +69,7 @@ jobs:
             SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
           elif command -v sdkmanager >/dev/null 2>&1; then
             SDKMANAGER="$(command -v sdkmanager)"
-          else
+          elif [ -d "${SDK_ROOT}/cmdline-tools" ]; then
             FOUND="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
             if [ -n "$FOUND" ]; then
               SDKMANAGER="$FOUND"
@@ -59,61 +77,79 @@ jobs:
           fi
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found; downloading Android command-line tools..."
+            echo "sdkmanager not found; downloading Android command-line tools to user space..."
+            TOOLS_DIR="${HOME}/android-cmdline-tools"
             TMP_ZIP="$(mktemp)"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
-            rm -rf "${SDK_ROOT}/cmdline-tools/latest"
-            mkdir -p "${SDK_ROOT}/cmdline-tools"
             TMP_DIR="$(mktemp -d)"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            rm -rf "${TOOLS_DIR}/latest"
+            mkdir -p "${TOOLS_DIR}"
             unzip -q "$TMP_ZIP" -d "$TMP_DIR"
-            mv "${TMP_DIR}/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
+            mv "${TMP_DIR}/cmdline-tools" "${TOOLS_DIR}/latest"
             rm -rf "$TMP_ZIP" "$TMP_DIR"
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+            SDKMANAGER="${TOOLS_DIR}/latest/bin/sdkmanager"
           fi
 
-          chmod +x "$SDKMANAGER"
+          if [ ! -x "$SDKMANAGER" ]; then
+            if [ -w "$SDKMANAGER" ]; then
+              chmod +x "$SDKMANAGER"
+            elif [ -n "$SUDO" ]; then
+              sudo chmod +x "$SDKMANAGER"
+            fi
+          fi
+
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
-          echo "Using sdkmanager: $SDKMANAGER"
+          echo "Using sdkmanager: $SDKMANAGER (sudo=${SUDO:-none})"
+
+          run_sdkmanager() {
+            if [ -n "$SUDO" ]; then
+              sudo env "JAVA_HOME=${JAVA_HOME:-}" "PATH=${PATH}" "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@"
+            else
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@"
+            fi
+          }
 
           # Accept licenses safely (avoid SIGPIPE exit 141 from `yes` under pipefail)
           accept_licenses() {
             set +o pipefail
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@" --licenses >/dev/null 2>&1 || true
+            if [ -n "$SUDO" ]; then
+              yes | sudo env "JAVA_HOME=${JAVA_HOME:-}" "PATH=${PATH}" "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@" --licenses >/dev/null 2>&1 || true
+            else
+              yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@" --licenses >/dev/null 2>&1 || true
+            fi
             set -o pipefail
           }
 
           accept_licenses
 
-          NEED_INSTALL=false
-          for pkg_dir in "platform-tools" "platforms/android-36" "platforms/android-37.0" "build-tools/37.0.0"; do
-            if [ ! -d "${SDK_ROOT}/${pkg_dir}" ]; then
-              NEED_INSTALL=true
-              break
-            fi
-          done
+          MISSING_PKGS=()
+          [ -d "${SDK_ROOT}/platform-tools" ] || MISSING_PKGS+=("platform-tools")
+          [ -d "${SDK_ROOT}/platforms/android-36" ] || MISSING_PKGS+=("platforms;android-36")
+          [ -d "${SDK_ROOT}/platforms/android-37.0" ] || MISSING_PKGS+=("platforms;android-37.0")
+          [ -d "${SDK_ROOT}/build-tools/37.0.0" ] || MISSING_PKGS+=("build-tools;37.0.0")
 
-          if [ "$NEED_INSTALL" = true ]; then
-            install_packages() {
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "$@" \
-                "platform-tools" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0"
-            }
-
-            if ! install_packages; then
+          if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+            echo "Installing missing SDK packages: ${MISSING_PKGS[*]}"
+            if ! run_sdkmanager "${MISSING_PKGS[@]}"; then
               echo "Retrying with --channel=1 (beta)..."
               accept_licenses --channel=1
-              if ! install_packages --channel=1; then
+              if ! run_sdkmanager --channel=1 "${MISSING_PKGS[@]}"; then
                 echo "Retrying with --channel=2 (dev)..."
                 accept_licenses --channel=2
-                if ! install_packages --channel=2; then
+                if ! run_sdkmanager --channel=2 "${MISSING_PKGS[@]}"; then
                   echo "Available Android 37 packages:"
-                  "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=2 --list 2>/dev/null | grep -E "android-37|build-tools;37" || true
+                  run_sdkmanager --channel=2 --list 2>/dev/null | grep -E "android-37|build-tools;37" || true
                   exit 1
                 fi
               fi
             fi
           else
-            echo "Required Android SDK packages are already installed."
+            echo "All required Android SDK packages are already installed."
+          fi
+
+          if [ -n "$SUDO" ] && [ -d "${SDK_ROOT}/licenses" ]; then
+            sudo chmod -R a+rX "${SDK_ROOT}/licenses" >/dev/null 2>&1 || true
           fi
 
           echo "Installed SDK platforms:"
@@ -130,7 +166,7 @@ jobs:
       - name: Restore debug keystore for conflict-free debug updates
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
           fi
 
