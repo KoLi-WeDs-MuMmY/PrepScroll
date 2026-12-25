@@ -22,6 +22,18 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+data class QuizSaveResult(
+    val xpEarned: Long,
+    val promotedUnits: List<String> = emptyList(),
+)
+
+data class ConceptCoveredResult(
+    val xpBonus: Long,
+    val flashcardsAdded: Int,
+    val promotedUnitTitle: String? = null,
+    val nextDifficulty: Difficulty? = null,
+)
+
 class QuantaRepository(private val db: FirebaseFirestore) {
 
     constructor(context: Context) : this(
@@ -50,6 +62,8 @@ class QuantaRepository(private val db: FirebaseFirestore) {
     private fun conceptsCol(uid: String) = userDoc(uid).collection("concepts")
     private fun attemptsCol(uid: String) = userDoc(uid).collection("quizAttempts")
     private fun dailyStatsCol(uid: String) = userDoc(uid).collection("dailyStats")
+    private fun chapterProgressCol(uid: String) = userDoc(uid).collection("chapterProgress")
+    private fun flashcardsCol(uid: String) = userDoc(uid).collection("flashcards")
 
     fun observeProfile(): Flow<UserProfile?> = flow {
         val uid = requireUserId()
@@ -143,11 +157,58 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeChapterProgress(): Flow<List<ChapterProgress>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/chapterProgress"
+        emitAll(
+            chapterProgressCol(uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChapterProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeFlashcards(): Flow<List<Flashcard>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/flashcards"
+        emitAll(
+            flashcardsCol(uid)
+                .orderBy("dueAtMillis", Query.Direction.ASCENDING)
+                .limit(200)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Flashcard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(fsError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     suspend fun ensureUserProfile(
         displayName: String,
         email: String?,
         photoUrl: String?,
         defaultTheme: ThemeMode,
+        defaultAiModel: AiModelOption = AiModelOption.HYDROGEN,
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -173,6 +234,9 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                     "conceptsCoveredCount" to 0L,
                     "lastActiveDate" to "",
                     "unlockedBadges" to emptyList<String>(),
+                    "preferredAiModel" to defaultAiModel.name,
+                    "lastDailyChallengeDate" to "",
+                    "dailyChallengeStreak" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
@@ -191,6 +255,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         themeMode: ThemeMode? = null,
         dynamicAccent: Boolean? = null,
         narrationEnabled: Boolean? = null,
+        preferredAiModel: AiModelOption? = null,
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -201,6 +266,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
             if (themeMode != null) updates["themeMode"] = themeMode.name
             if (dynamicAccent != null) updates["dynamicAccent"] = dynamicAccent
             if (narrationEnabled != null) updates["narrationEnabled"] = narrationEnabled
+            if (preferredAiModel != null) updates["preferredAiModel"] = preferredAiModel.name
             ref.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -230,6 +296,13 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                         "keyBullet" to ch.keyBullet.take(220),
                     )
                 }
+                val unitId = draft.syllabusUnitId?.take(64)
+                    ?: OfficialSyllabusCatalog.matchUnitForConcept(
+                        subject = draft.subject,
+                        title = draft.title,
+                        subtitle = draft.subtitle,
+                        seriesName = draft.seriesName,
+                    ).id
                 val payload = mapOf(
                     "userId" to uid,
                     "title" to draft.title.ifBlank { "Concept Lesson" }.take(140),
@@ -256,6 +329,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                     "masteryScore" to 0L,
                     "quizAttemptsCount" to 0L,
                     "sourcePrompt" to draft.sourcePrompt?.take(200),
+                    "syllabusUnitId" to unitId,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
@@ -301,13 +375,226 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun toggleUnitCompleted(
+        unit: SyllabusUnit,
+        completed: Boolean,
+        existing: ChapterProgress?,
+    ): Result<Unit> {
+        var path = "users/unknown/chapterProgress/${unit.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = chapterProgressCol(uid).document(unit.id)
+            path = ref.path
+            if (existing != null) {
+                ref.update(
+                    mapOf(
+                        "completed" to completed,
+                        "masteryScore" to if (completed) maxOf(existing.masteryScore, 80L) else existing.masteryScore,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "unitId" to unit.id,
+                        "subject" to unit.subject.name,
+                        "currentDifficulty" to Difficulty.FOUNDATION.name,
+                        "masteryScore" to if (completed) 80L else 0L,
+                        "coveredTopicTitles" to emptyList<String>(),
+                        "quizzesTaken" to 0L,
+                        "recentAccuracy" to 0L,
+                        "completed" to completed,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun upsertChapterProgressInternal(
+        uid: String,
+        unit: SyllabusUnit,
+        addTopicTitle: String?,
+        sessionAccuracyPercent: Int?,
+        allFlashcards: List<Flashcard>,
+    ): AdaptiveLadderOutcome {
+        val ref = chapterProgressCol(uid).document(unit.id)
+        val snap = ref.get().await()
+        val existing = snap.toObject(ChapterProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val prevTopics = existing?.coveredTopicTitles.orEmpty()
+        val mergedTopics = if (!addTopicTitle.isNullOrBlank()) {
+            (prevTopics + addTopicTitle.take(120)).distinct().take(50)
+        } else prevTopics
+
+        val unitCards = allFlashcards.filter { it.unitId == unit.id }
+        val avgEase = if (unitCards.isEmpty()) 2.5 else unitCards.map { it.easeFactor }.average()
+
+        val outcome = AdaptiveDifficultyEngine.evaluateUnitUpdate(
+            previousDifficulty = existing?.parsedDifficulty ?: Difficulty.FOUNDATION,
+            previousMastery = (existing?.masteryScore ?: 0L).toInt(),
+            previousQuizzesTaken = (existing?.quizzesTaken ?: 0L).toInt(),
+            sessionAccuracyPercent = sessionAccuracyPercent,
+            coveredTopicCount = mergedTopics.size,
+            averageFlashcardEase = avgEase,
+        )
+
+        val quizzesTaken = (existing?.quizzesTaken ?: 0L) + if (sessionAccuracyPercent != null) 1L else 0L
+        val recentAccuracy = (sessionAccuracyPercent?.toLong() ?: existing?.recentAccuracy ?: 0L).coerceIn(0L, 100L)
+        val isCompleted = (existing?.completed == true) || (outcome.masteryScore >= 85 && quizzesTaken >= 1L)
+
+        if (snap.exists()) {
+            ref.update(
+                mapOf(
+                    "currentDifficulty" to outcome.nextDifficulty.name,
+                    "masteryScore" to outcome.masteryScore.toLong(),
+                    "coveredTopicTitles" to mergedTopics,
+                    "quizzesTaken" to quizzesTaken,
+                    "recentAccuracy" to recentAccuracy,
+                    "completed" to isCompleted,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } else {
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "unitId" to unit.id,
+                    "subject" to unit.subject.name,
+                    "currentDifficulty" to outcome.nextDifficulty.name,
+                    "masteryScore" to outcome.masteryScore.toLong(),
+                    "coveredTopicTitles" to mergedTopics,
+                    "quizzesTaken" to quizzesTaken,
+                    "recentAccuracy" to recentAccuracy,
+                    "completed" to isCompleted,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        }
+        return outcome
+    }
+
+    suspend fun seedFlashcardsForConcept(
+        concept: ConceptLesson,
+        existingCards: List<Flashcard>,
+    ): Result<Int> {
+        var path = "users/unknown/flashcards"
+        return try {
+            val uid = requireUserId()
+            val unit = concept.resolvedSyllabusUnit
+            val existingIds = existingCards.map { it.id }.toSet()
+            val now = System.currentTimeMillis()
+            val candidates = buildList {
+                val mainFormula = concept.formulas.firstOrNull().orEmpty()
+                if (mainFormula.isNotBlank()) {
+                    add(
+                        Triple(
+                            "${concept.id}_f1",
+                            "Recall the key formula for ${concept.title}",
+                            mainFormula to (concept.keyTakeaway.ifBlank { concept.subtitle }),
+                        )
+                    )
+                }
+                add(
+                    Triple(
+                        "${concept.id}_c1",
+                        "Core idea: ${concept.title}",
+                        mainFormula to (concept.keyTakeaway.ifBlank { concept.subtitle }).plus(
+                            if (concept.memoryHook.isNotBlank()) "\nHook: ${concept.memoryHook}" else ""
+                        ),
+                    )
+                )
+                if (concept.examTrap.isNotBlank()) {
+                    add(
+                        Triple(
+                            "${concept.id}_t1",
+                            "Avoid this JEE/NEET trap in ${concept.title}",
+                            concept.formulas.getOrNull(1).orEmpty() to concept.examTrap,
+                        )
+                    )
+                }
+            }.filter { it.first !in existingIds }.take(3)
+
+            if (candidates.isEmpty()) return Result.success(0)
+
+            val batch = db.batch()
+            candidates.forEachIndexed { index, (docId, prompt, formulaAndBack) ->
+                val ref = flashcardsCol(uid).document(docId)
+                path = ref.path
+                batch.set(
+                    ref,
+                    mapOf(
+                        "userId" to uid,
+                        "conceptId" to concept.id,
+                        "unitId" to unit.id,
+                        "subject" to concept.parsedSubject.name,
+                        "frontPrompt" to prompt.take(280),
+                        "formula" to formulaAndBack.first.take(240),
+                        "backAnswer" to formulaAndBack.second.ifBlank { concept.subtitle }.take(600),
+                        "examTrap" to concept.examTrap.take(400),
+                        "intervalDays" to 0L,
+                        "easeFactor" to 2.5,
+                        "repetitions" to 0L,
+                        "dueAtMillis" to (now + index * 1000L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(candidates.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewFlashcard(
+        card: Flashcard,
+        rating: FlashcardRating,
+    ): Result<FlashcardScheduleResult> {
+        var path = "users/unknown/flashcards/${card.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = flashcardsCol(uid).document(card.id)
+            path = ref.path
+            val scheduled = AdaptiveDifficultyEngine.sm2Schedule(card, rating)
+            ref.update(
+                mapOf(
+                    "intervalDays" to scheduled.intervalDays.toLong(),
+                    "easeFactor" to scheduled.easeFactor,
+                    "repetitions" to scheduled.repetitions.toLong(),
+                    "dueAtMillis" to scheduled.dueAtMillis,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(scheduled)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun markConceptCoveredAndReward(
         concept: ConceptLesson,
         profile: UserProfile,
         allConcepts: List<ConceptLesson>,
         attempts: List<QuizAttempt>,
+        allFlashcards: List<Flashcard>,
         studySecondsAdded: Long,
-    ): Result<Long> {
+    ): Result<ConceptCoveredResult> {
         var path = "users/unknown/concepts/${concept.id}"
         return try {
             val uid = requireUserId()
@@ -329,12 +616,14 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 conceptsCoveredCount = newCoveredCount,
             )
             val badges = BadgeCatalog.evaluateNewUnlocks(simulatedProfile, updatedConcepts, attempts)
+            val unit = concept.resolvedSyllabusUnit
 
             conceptRef.update(
                 mapOf(
                     "watchedProgress" to 100L,
                     "covered" to true,
                     "masteryScore" to concept.masteryScore.coerceAtLeast(if (alreadyCovered) concept.masteryScore else 40L),
+                    "syllabusUnitId" to unit.id,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -352,6 +641,16 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
+            val ladderOutcome = upsertChapterProgressInternal(
+                uid = uid,
+                unit = unit,
+                addTopicTitle = concept.title,
+                sessionAccuracyPercent = null,
+                allFlashcards = allFlashcards,
+            )
+
+            val cardsAdded = seedFlashcardsForConcept(concept, allFlashcards).getOrDefault(0)
+
             incrementDailyStats(
                 uid = uid,
                 dateKey = today,
@@ -362,7 +661,14 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 addXp = xpBonus,
             )
 
-            Result.success(xpBonus)
+            Result.success(
+                ConceptCoveredResult(
+                    xpBonus = xpBonus,
+                    flashcardsAdded = cardsAdded,
+                    promotedUnitTitle = if (ladderOutcome.promoted) unit.title else null,
+                    nextDifficulty = if (ladderOutcome.promoted) ladderOutcome.nextDifficulty else null,
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -381,26 +687,41 @@ class QuantaRepository(private val db: FirebaseFirestore) {
         profile: UserProfile,
         allConcepts: List<ConceptLesson>,
         pastAttempts: List<QuizAttempt>,
-    ): Result<Long> {
+        allFlashcards: List<Flashcard>,
+    ): Result<QuizSaveResult> {
         var path = "users/unknown/quizAttempts"
         return try {
             val uid = requireUserId()
+            val normalizedMode = when (mode.uppercase()) {
+                "MIXED" -> "MIXED"
+                "DAILY" -> "DAILY"
+                else -> "TOPIC"
+            }
             val total = questions.size.coerceAtLeast(1)
             var correct = 0
             val conceptScoreMap = mutableMapOf<String, Pair<Int, Int>>()
+            val unitScoreMap = mutableMapOf<String, Pair<SyllabusUnit, Pair<Int, Int>>>()
             val summaries = questions.mapIndexed { idx, q ->
                 val chosen = selectedAnswers[idx] ?: -1
                 val isRight = chosen == q.correctIndex
                 if (isRight) correct++
-                val prev = conceptScoreMap[q.conceptId] ?: (0 to 0)
-                conceptScoreMap[q.conceptId] = (prev.first + if (isRight) 1 else 0) to (prev.second + 1)
+                if (q.conceptId.isNotBlank()) {
+                    val prev = conceptScoreMap[q.conceptId] ?: (0 to 0)
+                    conceptScoreMap[q.conceptId] = (prev.first + if (isRight) 1 else 0) to (prev.second + 1)
+                }
+                val unit = allConcepts.firstOrNull { it.id == q.conceptId }?.resolvedSyllabusUnit
+                    ?: OfficialSyllabusCatalog.matchUnitForConcept(q.subject, q.conceptTitle)
+                val prevUnit = unitScoreMap[unit.id]?.second ?: (0 to 0)
+                unitScoreMap[unit.id] = unit to ((prevUnit.first + if (isRight) 1 else 0) to (prevUnit.second + 1))
+
                 mapOf(
                     "prompt" to q.prompt.take(180),
                     "subject" to q.subject.name,
                     "correct" to isRight,
                 )
             }
-            val xpEarned = (correct * 20L) + if (correct == total) 35L else 15L
+            val dailyBonus = if (normalizedMode == "DAILY") 40L else 0L
+            val xpEarned = (correct * 20L) + (if (correct == total) 35L else 15L) + dailyBonus
             val safeSeconds = timeSpentSeconds.coerceIn(5L, 7200L)
             val attemptRef = attemptsCol(uid).document()
             path = attemptRef.path
@@ -412,7 +733,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "userId" to uid,
                     "title" to title.ifBlank { "Practice Quiz" }.take(140),
-                    "mode" to if (mode == "MIXED") "MIXED" else "TOPIC",
+                    "mode" to normalizedMode,
                     "subjects" to subjects,
                     "conceptIds" to conceptIds,
                     "difficulty" to difficulty,
@@ -425,7 +746,6 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
-            // Update mastery per covered concept tested
             conceptScoreMap.forEach { (cId, pair) ->
                 val existing = allConcepts.firstOrNull { it.id == cId } ?: return@forEach
                 val sessionPct = (pair.first * 100) / pair.second.coerceAtLeast(1)
@@ -443,11 +763,37 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 ).await()
             }
 
+            val promotedUnits = mutableListOf<String>()
+            unitScoreMap.values.forEach { (unit, pair) ->
+                val pct = (pair.first * 100) / pair.second.coerceAtLeast(1)
+                val outcome = upsertChapterProgressInternal(
+                    uid = uid,
+                    unit = unit,
+                    addTopicTitle = null,
+                    sessionAccuracyPercent = pct,
+                    allFlashcards = allFlashcards,
+                )
+                if (outcome.promoted) {
+                    promotedUnits.add("${unit.title} → ${outcome.nextDifficulty.label}")
+                }
+            }
+
             val today = todayKey()
             val (newStreak, newLongest) = computeStreak(profile.lastActiveDate, profile.currentStreak, profile.longestStreak, today)
+            val newDailyStreak = if (normalizedMode == "DAILY") {
+                val prevDate = profile.lastDailyChallengeDate.orEmpty()
+                val prevCount = profile.safeDailyChallengeStreak
+                when {
+                    prevDate == today -> prevCount.coerceAtLeast(1L)
+                    prevDate == dateKey(1) -> prevCount + 1L
+                    else -> 1L
+                }
+            } else profile.safeDailyChallengeStreak
+
             val fakeAttempt = QuizAttempt(
                 id = attemptRef.id,
                 userId = uid,
+                mode = normalizedMode,
                 score = correct.toLong(),
                 totalQuestions = total.toLong(),
             )
@@ -455,6 +801,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 totalXp = profile.totalXp + xpEarned,
                 currentStreak = newStreak,
                 longestStreak = newLongest,
+                dailyChallengeStreak = newDailyStreak,
             )
             val badges = BadgeCatalog.evaluateNewUnlocks(
                 simulatedProfile,
@@ -462,19 +809,22 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 listOf(fakeAttempt) + pastAttempts,
             )
 
-            userDoc(uid).update(
-                mapOf(
-                    "totalXp" to FieldValue.increment(xpEarned),
-                    "totalStudySeconds" to FieldValue.increment(safeSeconds),
-                    "totalQuestionsSolved" to FieldValue.increment(total.toLong()),
-                    "totalQuestionsCorrect" to FieldValue.increment(correct.toLong()),
-                    "currentStreak" to newStreak,
-                    "longestStreak" to newLongest,
-                    "lastActiveDate" to today,
-                    "unlockedBadges" to badges,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            val userUpdates = mutableMapOf<String, Any>(
+                "totalXp" to FieldValue.increment(xpEarned),
+                "totalStudySeconds" to FieldValue.increment(safeSeconds),
+                "totalQuestionsSolved" to FieldValue.increment(total.toLong()),
+                "totalQuestionsCorrect" to FieldValue.increment(correct.toLong()),
+                "currentStreak" to newStreak,
+                "longestStreak" to newLongest,
+                "lastActiveDate" to today,
+                "unlockedBadges" to badges,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (normalizedMode == "DAILY") {
+                userUpdates["lastDailyChallengeDate"] = today
+                userUpdates["dailyChallengeStreak"] = newDailyStreak
+            }
+            userDoc(uid).update(userUpdates).await()
 
             incrementDailyStats(
                 uid = uid,
@@ -486,7 +836,7 @@ class QuantaRepository(private val db: FirebaseFirestore) {
                 addXp = xpEarned,
             )
 
-            Result.success(xpEarned)
+            Result.success(QuizSaveResult(xpEarned = xpEarned, promotedUnits = promotedUnits))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

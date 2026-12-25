@@ -66,6 +66,9 @@ service cloud.firestore {
         data.lastActiveDate is string && data.lastActiveDate.size() <= 16 &&
         data.unlockedBadges is list && data.unlockedBadges.size() <= 40 &&
         (data.unlockedBadges.size() == 0 || data.unlockedBadges[0] is string) &&
+        (!('preferredAiModel' in data) || data.preferredAiModel == null || (data.preferredAiModel in ['HYDROGEN', 'FLASH', 'LITE'])) &&
+        (!('lastDailyChallengeDate' in data) || data.lastDailyChallengeDate == null || (data.lastDailyChallengeDate is string && data.lastDailyChallengeDate.size() <= 16)) &&
+        (!('dailyChallengeStreak' in data) || data.dailyChallengeStreak == null || (data.dailyChallengeStreak is int && data.dailyChallengeStreak >= 0 && data.dailyChallengeStreak <= 10000)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -98,6 +101,7 @@ service cloud.firestore {
         data.masteryScore is int && data.masteryScore >= 0 && data.masteryScore <= 100 &&
         data.quizAttemptsCount is int && data.quizAttemptsCount >= 0 && data.quizAttemptsCount <= 10000 &&
         (!('sourcePrompt' in data) || data.sourcePrompt == null || (data.sourcePrompt is string && data.sourcePrompt.size() <= 200)) &&
+        (!('syllabusUnitId' in data) || data.syllabusUnitId == null || (data.syllabusUnitId is string && data.syllabusUnitId.size() <= 64)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -105,7 +109,7 @@ service cloud.firestore {
     function isValidQuizAttempt(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
-        (data.mode in ['TOPIC', 'MIXED']) &&
+        (data.mode in ['TOPIC', 'MIXED', 'DAILY']) &&
         data.subjects is list && data.subjects.size() <= 10 &&
         (data.subjects.size() == 0 || data.subjects[0] is string) &&
         data.conceptIds is list && data.conceptIds.size() <= 25 &&
@@ -133,6 +137,38 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidChapterProgress(data, userId, unitId) {
+      return data.userId is string && data.userId == userId &&
+        data.unitId is string && data.unitId == unitId && data.unitId.size() >= 1 && data.unitId.size() <= 64 &&
+        isValidSubject(data.subject) &&
+        isValidDifficulty(data.currentDifficulty) &&
+        data.masteryScore is int && data.masteryScore >= 0 && data.masteryScore <= 100 &&
+        data.coveredTopicTitles is list && data.coveredTopicTitles.size() <= 50 &&
+        (data.coveredTopicTitles.size() == 0 || data.coveredTopicTitles[0] is string) &&
+        data.quizzesTaken is int && data.quizzesTaken >= 0 && data.quizzesTaken <= 10000 &&
+        data.recentAccuracy is int && data.recentAccuracy >= 0 && data.recentAccuracy <= 100 &&
+        data.completed is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFlashcard(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.conceptId is string && data.conceptId.size() <= 128 &&
+        data.unitId is string && data.unitId.size() <= 64 &&
+        isValidSubject(data.subject) &&
+        data.frontPrompt is string && data.frontPrompt.size() >= 1 && data.frontPrompt.size() <= 280 &&
+        data.formula is string && data.formula.size() <= 240 &&
+        data.backAnswer is string && data.backAnswer.size() >= 1 && data.backAnswer.size() <= 600 &&
+        data.examTrap is string && data.examTrap.size() <= 400 &&
+        data.intervalDays is int && data.intervalDays >= 0 && data.intervalDays <= 3650 &&
+        data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 4.0 &&
+        data.repetitions is int && data.repetitions >= 0 && data.repetitions <= 1000 &&
+        data.dueAtMillis is int && data.dueAtMillis >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -149,7 +185,9 @@ service cloud.firestore {
           'userId', 'displayName', 'email', 'photoUrl', 'themeMode', 'dynamicAccent',
           'narrationEnabled', 'totalXp', 'currentStreak', 'longestStreak',
           'totalStudySeconds', 'totalQuestionsSolved', 'totalQuestionsCorrect',
-          'conceptsCoveredCount', 'lastActiveDate', 'unlockedBadges', 'createdAt', 'updatedAt'
+          'conceptsCoveredCount', 'lastActiveDate', 'unlockedBadges',
+          'preferredAiModel', 'lastDailyChallengeDate', 'dailyChallengeStreak',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfile(incoming(), userId);
 
@@ -162,7 +200,9 @@ service cloud.firestore {
           'displayName', 'email', 'photoUrl', 'themeMode', 'dynamicAccent',
           'narrationEnabled', 'totalXp', 'currentStreak', 'longestStreak',
           'totalStudySeconds', 'totalQuestionsSolved', 'totalQuestionsCorrect',
-          'conceptsCoveredCount', 'lastActiveDate', 'unlockedBadges', 'updatedAt'
+          'conceptsCoveredCount', 'lastActiveDate', 'unlockedBadges',
+          'preferredAiModel', 'lastDailyChallengeDate', 'dailyChallengeStreak',
+          'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -185,7 +225,8 @@ service cloud.firestore {
             'seriesName', 'partNumber', 'totalParts', 'difficulty', 'estimatedMinutes',
             'xpReward', 'keyTakeaway', 'examTrap', 'memoryHook', 'formulas', 'chapters',
             'watchedProgress', 'lastChapterIndex', 'covered', 'liked', 'bookmarked',
-            'masteryScore', 'quizAttemptsCount', 'sourcePrompt', 'createdAt', 'updatedAt'
+            'masteryScore', 'quizAttemptsCount', 'sourcePrompt', 'syllabusUnitId',
+            'createdAt', 'updatedAt'
           ]) &&
           isValidConcept(incoming(), userId);
 
@@ -197,7 +238,7 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'watchedProgress', 'lastChapterIndex', 'covered', 'liked', 'bookmarked',
-              'masteryScore', 'quizAttemptsCount', 'updatedAt'
+              'masteryScore', 'quizAttemptsCount', 'syllabusUnitId', 'updatedAt'
             ])
           );
 
@@ -254,6 +295,72 @@ service cloud.firestore {
           ]);
 
         allow delete: if false;
+      }
+
+      match /chapterProgress/{unitId} {
+        allow get: if isOwner(userId) && isValidId(unitId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(unitId) &&
+          incoming().keys().hasAll([
+            'userId', 'unitId', 'subject', 'currentDifficulty', 'masteryScore',
+            'coveredTopicTitles', 'quizzesTaken', 'recentAccuracy', 'completed',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'unitId', 'subject', 'currentDifficulty', 'masteryScore',
+            'coveredTopicTitles', 'quizzesTaken', 'recentAccuracy', 'completed',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidChapterProgress(incoming(), userId, unitId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(unitId) &&
+          isValidChapterProgress(incoming(), userId, unitId) &&
+          incoming().userId == existing().userId &&
+          incoming().unitId == existing().unitId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'currentDifficulty', 'masteryScore', 'coveredTopicTitles',
+            'quizzesTaken', 'recentAccuracy', 'completed', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(unitId);
+      }
+
+      match /flashcards/{cardId} {
+        allow get: if isOwner(userId) && isValidId(cardId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(cardId) &&
+          incoming().keys().hasAll([
+            'userId', 'conceptId', 'unitId', 'subject', 'frontPrompt', 'formula',
+            'backAnswer', 'examTrap', 'intervalDays', 'easeFactor', 'repetitions',
+            'dueAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'conceptId', 'unitId', 'subject', 'frontPrompt', 'formula',
+            'backAnswer', 'examTrap', 'intervalDays', 'easeFactor', 'repetitions',
+            'dueAtMillis', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidFlashcard(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(cardId) &&
+          isValidFlashcard(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().conceptId == existing().conceptId &&
+          incoming().unitId == existing().unitId &&
+          incoming().subject == existing().subject &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'frontPrompt', 'formula', 'backAnswer', 'examTrap',
+            'intervalDays', 'easeFactor', 'repetitions', 'dueAtMillis', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(cardId);
       }
     }
   }

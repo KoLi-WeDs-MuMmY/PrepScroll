@@ -30,12 +30,14 @@ data class QuantaStyle(
     val showDotMatrix: Boolean,
     val cardCornerRadius: Dp,
     val cardElevation: Dp,
+    val floatingElevation: Dp,
     val cardBorderWidth: Dp,
     val borderColor: Color,
     val positiveColor: Color,
     val warningColor: Color,
     val dotColor: Color,
     val shadowColor: Color,
+    val glowColor: Color,
 ) {
     fun subjectColor(subject: Subject): Color = when (subject) {
         Subject.PHYSICS -> PhysicsBlue
@@ -64,13 +66,15 @@ val LocalQuantaStyle = staticCompositionLocalOf {
         isDark = true,
         showDotMatrix = true,
         cardCornerRadius = 18.dp,
-        cardElevation = 0.dp,
+        cardElevation = 6.dp,
+        floatingElevation = 14.dp,
         cardBorderWidth = 1.dp,
         borderColor = VoidBorder,
         positiveColor = VoidPositive,
         warningColor = VoidWarning,
         dotColor = Color.White.copy(alpha = 0.08f),
-        shadowColor = Color.Transparent,
+        shadowColor = Color(0x66000000),
+        glowColor = NothingRed.copy(alpha = 0.28f),
     )
 }
 
@@ -190,13 +194,15 @@ fun QuantaTheme(
             isDark = true,
             showDotMatrix = true,
             cardCornerRadius = 18.dp,
-            cardElevation = 0.dp,
+            cardElevation = 8.dp,
+            floatingElevation = 16.dp,
             cardBorderWidth = 1.dp,
             borderColor = VoidBorder,
             positiveColor = VoidPositive,
             warningColor = VoidWarning,
             dotColor = Color.White.copy(alpha = 0.08f),
-            shadowColor = Color.Transparent,
+            shadowColor = colorScheme.primary.copy(alpha = 0.28f),
+            glowColor = colorScheme.primary.copy(alpha = 0.34f),
         )
 
         ThemeMode.WARM_PAPER -> QuantaStyle(
@@ -204,13 +210,15 @@ fun QuantaTheme(
             isDark = false,
             showDotMatrix = false,
             cardCornerRadius = 20.dp,
-            cardElevation = 5.dp,
+            cardElevation = 8.dp,
+            floatingElevation = 16.dp,
             cardBorderWidth = 0.75.dp,
             borderColor = PaperBorder.copy(alpha = 0.85f),
             positiveColor = ClaudeSage,
             warningColor = ClaudeAmber,
             dotColor = Color.Transparent,
-            shadowColor = Color(0x1F4A3B2C),
+            shadowColor = Color(0x2E4A3B2C),
+            glowColor = ClaudeTerracotta.copy(alpha = 0.20f),
         )
 
         ThemeMode.PLAYFUL_BENTO -> QuantaStyle(
@@ -218,13 +226,15 @@ fun QuantaTheme(
             isDark = false,
             showDotMatrix = false,
             cardCornerRadius = 26.dp,
-            cardElevation = 2.dp,
+            cardElevation = 7.dp,
+            floatingElevation = 15.dp,
             cardBorderWidth = 1.5.dp,
             borderColor = BentoBorder,
             positiveColor = BentoMint,
             warningColor = BentoAmber,
             dotColor = Color.Transparent,
-            shadowColor = Color(0x14111827),
+            shadowColor = Color(0x241D4ED8),
+            glowColor = BentoIndigo.copy(alpha = 0.24f),
         )
     }
 

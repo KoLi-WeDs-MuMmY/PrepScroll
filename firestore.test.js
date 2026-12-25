@@ -254,3 +254,79 @@ test("DailyStats enforce dateKey match and non-negative monotonic-safe bounds", 
     updatedAt: past,
   }));
 });
+
+test("DAILY quiz mode, chapterProgress, and flashcards enforce ownership and schema bounds", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).set({
+    ...validUserProfile(ALICE_UID),
+    preferredAiModel: "HYDROGEN",
+    lastDailyChallengeDate: "2026-12-25",
+    dailyChallengeStreak: 2,
+  }));
+  await assertFails(alice.collection("users").doc(ALICE_UID).update({
+    preferredAiModel: "INVALID_MODEL",
+    updatedAt: past,
+  }));
+
+  await assertSucceeds(alice.collection("users").doc(ALICE_UID).collection("quizAttempts").doc("daily_1").set({
+    userId: ALICE_UID,
+    title: "Daily Micro-Challenge",
+    mode: "DAILY",
+    subjects: ["PHYSICS", "CHEMISTRY"],
+    conceptIds: ["gauss_1"],
+    difficulty: "MIXED",
+    score: 5,
+    totalQuestions: 5,
+    xpEarned: 150,
+    timeSpentSeconds: 95,
+    questionSummaries: [{ prompt: "Q1", correct: true }],
+    createdAt: past,
+  }));
+
+  const cpRef = alice.collection("users").doc(ALICE_UID).collection("chapterProgress").doc("phy_11");
+  await assertSucceeds(cpRef.set({
+    userId: ALICE_UID,
+    unitId: "phy_11",
+    subject: "PHYSICS",
+    currentDifficulty: "MODERATE",
+    masteryScore: 72,
+    coveredTopicTitles: ["Gauss's Law & Spherical Shells"],
+    quizzesTaken: 2,
+    recentAccuracy: 80,
+    completed: false,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("chapterProgress").doc("phy_11").get());
+  await assertFails(cpRef.update({ masteryScore: 150, updatedAt: past }));
+
+  const fcRef = alice.collection("users").doc(ALICE_UID).collection("flashcards").doc("fc_1");
+  await assertSucceeds(fcRef.set({
+    userId: ALICE_UID,
+    conceptId: "gauss_1",
+    unitId: "phy_11",
+    subject: "PHYSICS",
+    frontPrompt: "What is electric flux through a closed Gaussian surface?",
+    formula: "Phi = q_in / epsilon_0",
+    backAnswer: "Depends solely on enclosed net charge.",
+    examTrap: "External charges affect field, not net flux.",
+    intervalDays: 1,
+    easeFactor: 2.5,
+    repetitions: 1,
+    dueAtMillis: Date.now() + 86400000,
+    createdAt: past,
+    updatedAt: past,
+  }));
+  await assertSucceeds(fcRef.update({
+    intervalDays: 6,
+    easeFactor: 2.6,
+    repetitions: 2,
+    updatedAt: past,
+  }));
+  await assertFails(fcRef.update({ easeFactor: 0.9, updatedAt: past }));
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("flashcards").get());
+});
+

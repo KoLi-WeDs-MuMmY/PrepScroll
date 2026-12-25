@@ -21,6 +21,9 @@
         "conceptsCoveredCount": { "type": "integer", "description": "Count of covered concepts." },
         "lastActiveDate": { "type": "string", "description": "Last active calendar date in yyyy-MM-dd." },
         "unlockedBadges": { "type": "array", "description": "IDs of unlocked achievement badges." },
+        "preferredAiModel": { "type": "string", "enum": ["HYDROGEN", "FLASH", "LITE"], "description": "Preferred Gemini model tier." },
+        "lastDailyChallengeDate": { "type": "string", "description": "Last completed daily challenge date in yyyy-MM-dd." },
+        "dailyChallengeStreak": { "type": "integer", "description": "Consecutive daily timed challenge completions." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
@@ -56,6 +59,7 @@
         "masteryScore": { "type": "integer" },
         "quizAttemptsCount": { "type": "integer" },
         "sourcePrompt": { "type": "string" },
+        "syllabusUnitId": { "type": "string", "description": "Official NTA/NMC syllabus unit identifier." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
@@ -68,7 +72,7 @@
       "properties": {
         "userId": { "type": "string" },
         "title": { "type": "string" },
-        "mode": { "type": "string", "enum": ["TOPIC", "MIXED"] },
+        "mode": { "type": "string", "enum": ["TOPIC", "MIXED", "DAILY"] },
         "subjects": { "type": "array" },
         "conceptIds": { "type": "array" },
         "difficulty": { "type": "string", "enum": ["FOUNDATION", "MODERATE", "ADVANCED", "MIXED"] },
@@ -97,6 +101,47 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "dateKey", "studySeconds", "conceptsCovered", "questionsSolved", "questionsCorrect", "xpEarned", "createdAt", "updatedAt"]
+    },
+    "ChapterProgress": {
+      "title": "ChapterProgress",
+      "description": "Official NTA JEE / NMC NEET syllabus unit mastery, covered topics, and adaptive difficulty rung.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "subject": { "type": "string", "enum": ["PHYSICS", "CHEMISTRY", "MATHS", "BIOLOGY"] },
+        "currentDifficulty": { "type": "string", "enum": ["FOUNDATION", "MODERATE", "ADVANCED"] },
+        "masteryScore": { "type": "integer" },
+        "coveredTopicTitles": { "type": "array" },
+        "quizzesTaken": { "type": "integer" },
+        "recentAccuracy": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "unitId", "subject", "currentDifficulty", "masteryScore", "coveredTopicTitles", "quizzesTaken", "recentAccuracy", "completed", "createdAt", "updatedAt"]
+    },
+    "Flashcard": {
+      "title": "Flashcard",
+      "description": "SM-2 spaced-repetition formula flashcard derived from covered JEE/NEET concepts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "conceptId": { "type": "string" },
+        "unitId": { "type": "string" },
+        "subject": { "type": "string", "enum": ["PHYSICS", "CHEMISTRY", "MATHS", "BIOLOGY"] },
+        "frontPrompt": { "type": "string" },
+        "formula": { "type": "string" },
+        "backAnswer": { "type": "string" },
+        "examTrap": { "type": "string" },
+        "intervalDays": { "type": "integer" },
+        "easeFactor": { "type": "number" },
+        "repetitions": { "type": "integer" },
+        "dueAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be written with FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "conceptId", "unitId", "subject", "frontPrompt", "formula", "backAnswer", "examTrap", "intervalDays", "easeFactor", "repetitions", "dueAtMillis", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -115,6 +160,14 @@
     "/users/{userId}/dailyStats/{dateKey}": {
       "schema": { "$ref": "#/entities/DailyStat" },
       "description": "Daily study metrics keyed by yyyy-MM-dd."
+    },
+    "/users/{userId}/chapterProgress/{unitId}": {
+      "schema": { "$ref": "#/entities/ChapterProgress" },
+      "description": "Adaptive difficulty ladder and mastery per official syllabus unit."
+    },
+    "/users/{userId}/flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/Flashcard" },
+      "description": "Spaced-repetition formula flashcards for covered concepts."
     }
   }
 }

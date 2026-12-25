@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -65,12 +67,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiModelOption
 import com.example.data.ConceptLesson
 import com.example.data.ConceptType
 import com.example.data.Subject
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UserProfile
+import com.example.ui.components.AiModelBadgeChip
 import com.example.ui.components.ConceptVideoCard
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExamTagPill
@@ -89,8 +93,14 @@ fun FeedScreen(
     selectedFilter: FeedFilter,
     isGenerating: Boolean,
     currentTheme: ThemeMode,
+    selectedAiModel: AiModelOption,
+    dueFlashcardsCount: Int,
+    dailyChallengeDoneToday: Boolean,
     onSelectFilter: (FeedFilter) -> Unit,
     onCycleTheme: () -> Unit,
+    onOpenAiSwitcher: () -> Unit,
+    onStartDailyChallenge: () -> Unit,
+    onOpenFlashcards: () -> Unit,
     onGenerateFreshDrop: () -> Unit,
     onRequestCustomTopic: (String) -> Unit,
     onOpenConcept: (ConceptLesson) -> Unit,
@@ -143,7 +153,7 @@ fun FeedScreen(
                 start = horizontalPad,
                 end = horizontalPad,
                 top = 12.dp,
-                bottom = 96.dp,
+                bottom = 128.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -154,7 +164,7 @@ fun FeedScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -174,9 +184,11 @@ fun FeedScreen(
                             text = "QUANTA",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Mixed JEE & NEET • ${currentTheme.label}",
+                            text = currentTheme.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -184,25 +196,30 @@ fun FeedScreen(
                         )
                     }
 
+                    AiModelBadgeChip(
+                        selectedModel = selectedAiModel,
+                        onClick = onOpenAiSwitcher,
+                    )
+
                     // Streak chip
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LocalFireDepartment,
                                 contentDescription = "Daily streak",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 text = "${profile?.currentStreak ?: 0L}d",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -345,6 +362,136 @@ fun FeedScreen(
                             ),
                             modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}"),
                         )
+                    }
+                }
+            }
+
+            // Floating Daily Sprint & Formula Deck quick-action strip
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    QuantaCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("feed_daily_sprint_card"),
+                        containerColor = if (dailyChallengeDoneToday) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        borderColor = if (dailyChallengeDoneToday) {
+                            style.positiveColor.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        },
+                        elevationOverride = style.cardElevation + 4.dp,
+                        glowColor = if (dailyChallengeDoneToday) {
+                            style.positiveColor.copy(alpha = 0.28f)
+                        } else {
+                            style.glowColor
+                        },
+                        onClick = onStartDailyChallenge,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (dailyChallengeDoneToday) {
+                                    style.positiveColor.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Timer,
+                                        contentDescription = "Daily timed sprint",
+                                        tint = if (dailyChallengeDoneToday) {
+                                            style.positiveColor
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (dailyChallengeDoneToday) "Daily Cleared" else "Daily Sprint",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "5 Qs • 3m • +40 XP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    QuantaCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("feed_flashcards_card"),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        borderColor = style.subjectColor(Subject.CHEMISTRY).copy(alpha = 0.45f),
+                        elevationOverride = style.cardElevation + 4.dp,
+                        glowColor = style.subjectColor(Subject.CHEMISTRY).copy(alpha = 0.24f),
+                        onClick = onOpenFlashcards,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = style.subjectSoftBg(Subject.CHEMISTRY),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Style,
+                                        contentDescription = "Formula flashcards",
+                                        tint = style.subjectColor(Subject.CHEMISTRY),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (dueFlashcardsCount > 0) "$dueFlashcardsCount Due Cards" else "Formula Deck",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "SM-2 Recall",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }

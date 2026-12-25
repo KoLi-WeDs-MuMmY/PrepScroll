@@ -52,13 +52,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AdaptiveDifficultyEngine
 import com.example.data.BadgeCatalog
 import com.example.data.BadgeDef
+import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
 import com.example.data.DailyStat
+import com.example.data.OfficialSyllabusCatalog
 import com.example.data.RankCatalog
 import com.example.data.Subject
 import com.example.data.UserProfile
+import com.example.ui.components.DifficultyPill
 import com.example.ui.components.QuantaCard
 import com.example.ui.components.SubjectPill
 import com.example.ui.components.dotMatrixBackground
@@ -68,6 +72,7 @@ import com.example.ui.theme.LocalQuantaStyle
 fun StatsScreen(
     profile: UserProfile?,
     concepts: List<ConceptLesson>,
+    chapterProgress: List<ChapterProgress>,
     dailyStats: List<DailyStat>,
     recent49Dates: List<String>,
     recent7Dates: List<String>,
@@ -77,6 +82,8 @@ fun StatsScreen(
 ) {
     val style = LocalQuantaStyle.current
     val safeProfile = profile ?: UserProfile()
+    val completedUnitsCount = remember(chapterProgress) { chapterProgress.count { it.completed } }
+    val totalUnitsCount = OfficialSyllabusCatalog.allUnits.size
     val rank = remember(safeProfile.totalXp) { RankCatalog.resolve(safeProfile.totalXp) }
     val statsByDate = remember(dailyStats) { dailyStats.associateBy { it.dateKey } }
 
@@ -108,7 +115,7 @@ fun StatsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 820.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
@@ -356,19 +363,32 @@ fun StatsScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Subject Mastery", style = MaterialTheme.typography.titleLarge)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Adaptive Syllabus Mastery", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                text = "$completedUnitsCount/$totalUnitsCount units",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         subjectBreakdown.forEach { (subject, counts, mastery) ->
                             val accent = style.subjectColor(subject)
+                            val rung = AdaptiveDifficultyEngine.subjectDifficulty(subject, chapterProgress)
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         SubjectPill(subject)
+                                        DifficultyPill(rung)
                                         Text(
-                                            text = "${counts.first}/${counts.second} covered",
+                                            text = "${counts.first}/${counts.second}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

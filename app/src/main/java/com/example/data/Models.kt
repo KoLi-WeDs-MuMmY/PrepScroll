@@ -61,6 +61,57 @@ enum class Difficulty(val label: String) {
     }
 }
 
+enum class AiModelOption(
+    val modelId: String,
+    val label: String,
+    val shortLabel: String,
+    val tagline: String,
+    val badge: String,
+) {
+    HYDROGEN(
+        modelId = "gemini-4-hydrogen",
+        label = "Hydrogen",
+        shortLabel = "4H",
+        tagline = "Balanced reasoning • Best for deep JEE/NEET concepts & MCQs",
+        badge = "Default",
+    ),
+    FLASH(
+        modelId = "gemini-3.8-flash",
+        label = "Flash 3.8",
+        shortLabel = "3.8F",
+        tagline = "Rich step-by-step explanations & crisp derivations",
+        badge = "Deep",
+    ),
+    LITE(
+        modelId = "gemini-3.5-flash-lite",
+        label = "Flash Lite",
+        shortLabel = "Lite",
+        tagline = "Ultra-fast responses • Ideal for rapid drills & revision",
+        badge = "Fast",
+    );
+
+    companion object {
+        fun safeValueOf(raw: String?): AiModelOption =
+            entries.firstOrNull { it.name == raw?.uppercase() } ?: HYDROGEN
+    }
+}
+
+enum class FlashcardRating(val label: String, val quality: Int, val hint: String) {
+    AGAIN("Again", 1, "10m"),
+    HARD("Hard", 3, "Soon"),
+    GOOD("Good", 4, "Next"),
+    EASY("Easy", 5, "Boost"),
+}
+
+data class SyllabusUnit(
+    val id: String,
+    val subject: Subject,
+    val examTag: ExamTag,
+    val unitNumber: Int,
+    val title: String,
+    val subtopics: List<String>,
+)
+
 enum class VisualCue {
     WAVE,
     ORBIT,
@@ -96,10 +147,15 @@ data class UserProfile(
     val conceptsCoveredCount: Long = 0L,
     val lastActiveDate: String = "",
     val unlockedBadges: List<String> = emptyList(),
+    val preferredAiModel: String? = null,
+    val lastDailyChallengeDate: String? = null,
+    val dailyChallengeStreak: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val parsedThemeMode: ThemeMode get() = ThemeMode.safeValueOf(themeMode)
+    val parsedAiModel: AiModelOption get() = AiModelOption.safeValueOf(preferredAiModel)
+    val safeDailyChallengeStreak: Long get() = (dailyChallengeStreak ?: 0L).coerceAtLeast(0L)
     val accuracyPercent: Int
         get() = if (totalQuestionsSolved <= 0L) 0 else ((totalQuestionsCorrect * 100L) / totalQuestionsSolved).toInt()
 }
@@ -143,6 +199,7 @@ data class ConceptLesson(
     val masteryScore: Long = 0L,
     val quizAttemptsCount: Long = 0L,
     val sourcePrompt: String? = null,
+    val syllabusUnitId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -150,6 +207,15 @@ data class ConceptLesson(
     val parsedExamTag: ExamTag get() = ExamTag.safeValueOf(examTag)
     val parsedConceptType: ConceptType get() = ConceptType.safeValueOf(conceptType)
     val parsedDifficulty: Difficulty get() = Difficulty.safeValueOf(difficulty)
+
+    val resolvedSyllabusUnit: SyllabusUnit
+        get() = OfficialSyllabusCatalog.matchUnitForConcept(
+            subject = parsedSubject,
+            title = title,
+            subtitle = subtitle,
+            seriesName = seriesName,
+            explicitUnitId = syllabusUnitId,
+        )
 
     val parsedChapters: List<ConceptChapter>
         get() = chapters.map { map ->
@@ -161,6 +227,49 @@ data class ConceptLesson(
                 keyBullet = (map["keyBullet"] as? String).orEmpty(),
             )
         }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChapterProgress(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val unitId: String = "",
+    val subject: String = Subject.PHYSICS.name,
+    val currentDifficulty: String = Difficulty.FOUNDATION.name,
+    val masteryScore: Long = 0L,
+    val coveredTopicTitles: List<String> = emptyList(),
+    val quizzesTaken: Long = 0L,
+    val recentAccuracy: Long = 0L,
+    val completed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedSubject: Subject get() = Subject.safeValueOf(subject)
+    val parsedDifficulty: Difficulty get() = Difficulty.safeValueOf(currentDifficulty)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Flashcard(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val conceptId: String = "",
+    val unitId: String = "",
+    val subject: String = Subject.PHYSICS.name,
+    val frontPrompt: String = "",
+    val formula: String = "",
+    val backAnswer: String = "",
+    val examTrap: String = "",
+    val intervalDays: Long = 0L,
+    val easeFactor: Double = 2.5,
+    val repetitions: Long = 0L,
+    val dueAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val parsedSubject: Subject get() = Subject.safeValueOf(subject)
+    fun isDue(nowMillis: Long = System.currentTimeMillis()): Boolean = dueAtMillis <= nowMillis
 }
 
 @Keep
@@ -271,6 +380,7 @@ object BadgeCatalog {
         BadgeDef("quad_explorer", "Polymath", "Cover Physics, Chemistry, Maths & Biology", "explore"),
         BadgeDef("quiz_starter", "Challenger", "Finish your first covered-topic quiz", "quiz"),
         BadgeDef("sharp_shooter", "Sharp Shooter", "Score 80%+ on a 5+ question quiz", "target"),
+        BadgeDef("daily_sprinter", "Daily Sprinter", "Complete a Daily Timed Micro-Challenge", "timer"),
         BadgeDef("xp_500", "Photon Club", "Earn 500 total study XP", "stars"),
         BadgeDef("curator", "Collector", "Bookmark 5 concepts to revise later", "bookmark"),
     )
@@ -288,6 +398,9 @@ object BadgeCatalog {
         if (profile.currentStreak >= 7L || profile.longestStreak >= 7L) unlocked.add("streak_7")
         if (coveredSubjects.size == 4) unlocked.add("quad_explorer")
         if (attempts.isNotEmpty()) unlocked.add("quiz_starter")
+        if (attempts.any { it.mode == "DAILY" } || profile.safeDailyChallengeStreak >= 1L) {
+            unlocked.add("daily_sprinter")
+        }
         if (attempts.any { it.totalQuestions >= 5L && (it.score * 100L) / it.totalQuestions >= 80L }) {
             unlocked.add("sharp_shooter")
         }

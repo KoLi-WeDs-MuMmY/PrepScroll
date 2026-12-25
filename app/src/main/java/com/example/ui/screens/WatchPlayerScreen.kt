@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Pause
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,10 +86,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AiModelOption
 import com.example.data.ConceptChapter
 import com.example.data.ConceptLesson
 import com.example.data.ConceptType
 import com.example.data.DoubtMessage
+import com.example.ui.components.AiModelBadgeChip
+import com.example.ui.components.DifficultyPill
 import com.example.ui.components.ExamTagPill
 import com.example.ui.components.QuantaCard
 import com.example.ui.components.SubjectPill
@@ -108,14 +113,18 @@ fun WatchPlayerScreen(
     concept: ConceptLesson,
     allConcepts: List<ConceptLesson>,
     narrationEnabled: Boolean,
+    selectedAiModel: AiModelOption,
     doubtMessages: List<DoubtMessage>,
     isStreamingDoubt: Boolean,
     isGeneratingNextPart: Boolean,
     onBack: () -> Unit,
+    onMinimize: () -> Unit,
+    onOpenAiSwitcher: () -> Unit,
     onToggleNarration: (Boolean) -> Unit,
     onChapterChanged: (Int, Int) -> Unit,
     onToggleLike: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onCreateFlashcards: () -> Unit,
     onMarkCovered: (Long) -> Unit,
     onTakeQuiz: () -> Unit,
     onAskDoubt: (String) -> Unit,
@@ -139,22 +148,24 @@ fun WatchPlayerScreen(
     var doubtInput by remember { mutableStateOf("") }
     var sessionStartMs by remember(concept.id) { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // On-device TextToSpeech narration engine
+    // On-device TextToSpeech narration engine (safely wrapped for devices lacking TTS)
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                instance?.language = Locale.US
-                ttsReady = true
+        runCatching {
+            var instance: TextToSpeech? = null
+            instance = TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { instance?.language = Locale.US }
+                    ttsReady = true
+                }
             }
-        }
-        instance
+            instance
+        }.getOrNull()
     }
     DisposableEffect(tts) {
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            runCatching { tts?.stop() }
+            runCatching { tts?.shutdown() }
         }
     }
 
@@ -163,13 +174,15 @@ fun WatchPlayerScreen(
         val chapter = chapters.getOrNull(currentChapterIndex)
         if (isPlaying && chapter != null) {
             if (narrationEnabled && ttsReady) {
-                tts.setSpeechRate(playbackSpeed)
-                tts.speak(
-                    "${chapter.title}. ${chapter.narration}",
-                    TextToSpeech.QUEUE_FLUSH,
-                    null,
-                    "ch_$currentChapterIndex",
-                )
+                runCatching {
+                    tts?.setSpeechRate(playbackSpeed)
+                    tts?.speak(
+                        "${chapter.title}. ${chapter.narration}",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "ch_$currentChapterIndex",
+                    )
+                }
             }
             val baseDelay = ((chapter.narration.length * 52L).coerceIn(5000L, 16000L) / playbackSpeed).toLong()
             delay(baseDelay)
@@ -179,7 +192,7 @@ fun WatchPlayerScreen(
                 isPlaying = false
             }
         } else {
-            tts.stop()
+            runCatching { tts?.stop() }
         }
     }
 
@@ -218,11 +231,13 @@ fun WatchPlayerScreen(
                 }
             },
             onToggleNarration = {
-                if (narrationEnabled) tts.stop()
+                if (narrationEnabled) runCatching { tts?.stop() }
                 onToggleNarration(!narrationEnabled)
             },
         )
     }
+
+    val syllabusUnit = remember(concept.id, concept.syllabusUnitId) { concept.resolvedSyllabusUnit }
 
     val mainDetails: @Composable () -> Unit = {
         Column(
@@ -232,11 +247,26 @@ fun WatchPlayerScreen(
             // Title & Badges
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SubjectPill(concept.parsedSubject)
                     ExamTagPill(concept.parsedExamTag)
+                    DifficultyPill(concept.parsedDifficulty)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Text(
+                            text = "Unit ${syllabusUnit.unitNumber}: ${syllabusUnit.title}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                     if (concept.parsedConceptType == ConceptType.SERIES_PART && concept.totalParts > 1L) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -322,6 +352,17 @@ fun WatchPlayerScreen(
                         imageVector = if (concept.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = if (concept.liked) "Unlike" else "Like",
                         tint = if (concept.liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+
+                IconButton(
+                    onClick = onCreateFlashcards,
+                    modifier = Modifier.testTag("watch_cards_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Style,
+                        contentDescription = "Save formula flashcards",
+                        tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
 
@@ -463,12 +504,13 @@ fun WatchPlayerScreen(
             .background(MaterialTheme.colorScheme.background)
             .dotMatrixBackground(),
     ) {
-        // Slim top bar
+        // Slim top bar with Minimize to Mini-Player & AI model chip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             IconButton(
                 onClick = onBack,
@@ -481,19 +523,27 @@ fun WatchPlayerScreen(
                 )
             }
             Text(
-                text = concept.seriesName.ifBlank { concept.parsedSubject.label },
+                text = concept.seriesName.ifBlank { syllabusUnit.title },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = "${currentChapterIndex + 1}/$safeTotal CH",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 12.dp),
+            AiModelBadgeChip(
+                selectedModel = selectedAiModel,
+                onClick = onOpenAiSwitcher,
             )
+            IconButton(
+                onClick = onMinimize,
+                modifier = Modifier.testTag("watch_minimize_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Minimize to mini player",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {

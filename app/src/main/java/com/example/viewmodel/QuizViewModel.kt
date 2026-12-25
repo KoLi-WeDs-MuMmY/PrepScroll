@@ -2,8 +2,11 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AdaptiveDifficultyEngine
+import com.example.data.ChapterProgress
 import com.example.data.ConceptLesson
 import com.example.data.Difficulty
+import com.example.data.Flashcard
 import com.example.data.GeminiAiRepository
 import com.example.data.QuantaRepository
 import com.example.data.QuizAttempt
@@ -15,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+private const val DAILY_CHALLENGE_SECONDS = 180
 
 sealed interface QuizSessionState {
     data object Idle : QuizSessionState
@@ -29,6 +34,7 @@ sealed interface QuizSessionState {
         val revealedCurrent: Boolean = false,
         val comboStreak: Int = 0,
         val elapsedSeconds: Int = 0,
+        val countdownSeconds: Int? = null,
     ) : QuizSessionState {
         val currentQuestion: QuizQuestion get() = questions[currentIndex]
         val scoreSoFar: Int
@@ -37,12 +43,14 @@ sealed interface QuizSessionState {
 
     data class Completed(
         val title: String,
+        val mode: String,
         val score: Int,
         val total: Int,
         val xpEarned: Long,
         val elapsedSeconds: Int,
         val questions: List<QuizQuestion>,
         val selectedAnswers: Map<Int, Int>,
+        val promotedUnits: List<String> = emptyList(),
         val saveError: String? = null,
     ) : QuizSessionState
 
@@ -87,7 +95,7 @@ class QuizViewModel(
                     difficultyLabel = difficulty?.name ?: "MIXED",
                     questions = questions,
                 )
-                startTimer()
+                startTimer(onTimeExpired = null)
             }.onFailure { err ->
                 _sessionState.value = QuizSessionState.Error(
                     err.localizedMessage ?: "Failed to generate quiz questions."
@@ -96,14 +104,71 @@ class QuizViewModel(
         }
     }
 
-    private fun startTimer() {
+    fun startDailyChallenge(
+        coveredConcepts: List<ConceptLesson>,
+        allProgress: List<ChapterProgress>,
+        profile: UserProfile?,
+        allConcepts: List<ConceptLesson>,
+        pastAttempts: List<QuizAttempt>,
+        allFlashcards: List<Flashcard>,
+        onSavedXp: (Long, List<String>) -> Unit,
+    ) {
+        val avgMastery = if (allProgress.isEmpty()) 0 else allProgress.map { it.masteryScore }.average().toInt()
+        val targetDiff = when {
+            avgMastery >= 80 -> Difficulty.ADVANCED
+            avgMastery >= 55 -> Difficulty.MODERATE
+            else -> Difficulty.FOUNDATION
+        }
+        timerJob?.cancel()
+        viewModelScope.launch {
+            _sessionState.value = QuizSessionState.Generating("Daily Timed Micro-Challenge")
+            val result = aiRepository.generateDailyChallenge(
+                coveredConcepts = coveredConcepts,
+                targetDifficulty = targetDiff,
+            )
+            result.onSuccess { questions ->
+                _sessionState.value = QuizSessionState.Active(
+                    title = "Daily JEE & NEET Sprint",
+                    mode = "DAILY",
+                    difficultyLabel = targetDiff.name,
+                    questions = questions,
+                    countdownSeconds = DAILY_CHALLENGE_SECONDS,
+                )
+                startTimer(
+                    onTimeExpired = {
+                        completeActiveSession(
+                            profile = profile,
+                            allConcepts = allConcepts,
+                            pastAttempts = pastAttempts,
+                            allFlashcards = allFlashcards,
+                            onSavedXp = onSavedXp,
+                        )
+                    }
+                )
+            }.onFailure { err ->
+                _sessionState.value = QuizSessionState.Error(
+                    err.localizedMessage ?: "Could not launch Daily Challenge."
+                )
+            }
+        }
+    }
+
+    private fun startTimer(onTimeExpired: (() -> Unit)?) {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
             while (true) {
                 delay(1000L)
                 val current = _sessionState.value
                 if (current is QuizSessionState.Active) {
-                    _sessionState.value = current.copy(elapsedSeconds = current.elapsedSeconds + 1)
+                    val nextCountdown = current.countdownSeconds?.let { (it - 1).coerceAtLeast(0) }
+                    _sessionState.value = current.copy(
+                        elapsedSeconds = current.elapsedSeconds + 1,
+                        countdownSeconds = nextCountdown,
+                    )
+                    if (nextCountdown != null && nextCountdown <= 0) {
+                        onTimeExpired?.invoke()
+                        break
+                    }
                 } else {
                     break
                 }
@@ -127,7 +192,8 @@ class QuizViewModel(
         profile: UserProfile?,
         allConcepts: List<ConceptLesson>,
         pastAttempts: List<QuizAttempt>,
-        onSavedXp: (Long) -> Unit,
+        allFlashcards: List<Flashcard>,
+        onSavedXp: (Long, List<String>) -> Unit,
     ) {
         val current = _sessionState.value as? QuizSessionState.Active ?: return
         if (!current.revealedCurrent) return
@@ -138,13 +204,31 @@ class QuizViewModel(
             )
             return
         }
-        // Finish quiz and persist
+        completeActiveSession(
+            profile = profile,
+            allConcepts = allConcepts,
+            pastAttempts = pastAttempts,
+            allFlashcards = allFlashcards,
+            onSavedXp = onSavedXp,
+        )
+    }
+
+    private fun completeActiveSession(
+        profile: UserProfile?,
+        allConcepts: List<ConceptLesson>,
+        pastAttempts: List<QuizAttempt>,
+        allFlashcards: List<Flashcard>,
+        onSavedXp: (Long, List<String>) -> Unit,
+    ) {
+        val current = _sessionState.value as? QuizSessionState.Active ?: return
         timerJob?.cancel()
         val score = current.scoreSoFar
         val total = current.questions.size
-        val localXpEstimate = (score * 20L) + if (score == total) 35L else 15L
+        val dailyBonus = if (current.mode == "DAILY") 40L else 0L
+        val localXpEstimate = (score * 20L) + (if (score == total) 35L else 15L) + dailyBonus
         _sessionState.value = QuizSessionState.Completed(
             title = current.title,
+            mode = current.mode,
             score = score,
             total = total,
             xpEarned = localXpEstimate,
@@ -165,11 +249,15 @@ class QuizViewModel(
                     profile = profile,
                     allConcepts = allConcepts,
                     pastAttempts = pastAttempts,
-                ).onSuccess { savedXp ->
-                    onSavedXp(savedXp)
+                    allFlashcards = allFlashcards,
+                ).onSuccess { saved ->
+                    onSavedXp(saved.xpEarned, saved.promotedUnits)
                     val done = _sessionState.value as? QuizSessionState.Completed
                     if (done != null) {
-                        _sessionState.value = done.copy(xpEarned = savedXp)
+                        _sessionState.value = done.copy(
+                            xpEarned = saved.xpEarned,
+                            promotedUnits = saved.promotedUnits,
+                        )
                     }
                 }.onFailure { err ->
                     val done = _sessionState.value as? QuizSessionState.Completed

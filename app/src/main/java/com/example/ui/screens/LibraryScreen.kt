@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AiModelOption
 import com.example.data.ConceptLesson
 import com.example.data.ThemeMode
 import com.example.data.UserProfile
@@ -76,9 +79,14 @@ fun LibraryScreen(
     currentTheme: ThemeMode,
     dynamicAccent: Boolean,
     narrationEnabled: Boolean,
+    selectedAiModel: AiModelOption,
+    dueFlashcardsCount: Int,
+    totalFlashcardsCount: Int,
     onSelectTheme: (ThemeMode) -> Unit,
     onToggleDynamicAccent: (Boolean) -> Unit,
     onToggleNarration: (Boolean) -> Unit,
+    onOpenAiSwitcher: () -> Unit,
+    onOpenFlashcards: () -> Unit,
     onOpenConcept: (ConceptLesson) -> Unit,
     onToggleBookmark: (ConceptLesson) -> Unit,
     onSignOut: () -> Unit,
@@ -104,7 +112,7 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 800.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Profile Card
@@ -151,6 +159,67 @@ fun LibraryScreen(
                             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Sign Out")
+                        }
+                    }
+                }
+            }
+
+            // Quick AI Engine & Flashcard Deck Strip
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    QuantaCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_ai_engine_card"),
+                        onClick = onOpenAiSwitcher,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Gemini ${selectedAiModel.label}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Tap to switch model",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    QuantaCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("library_flashcards_card"),
+                        onClick = onOpenFlashcards,
+                        borderColor = LocalQuantaStyle.current.positiveColor.copy(alpha = 0.4f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Style, contentDescription = null, tint = LocalQuantaStyle.current.positiveColor, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "$dueFlashcardsCount Due Cards",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$totalFlashcardsCount formula cards",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

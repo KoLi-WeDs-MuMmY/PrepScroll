@@ -32,7 +32,9 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -73,6 +75,11 @@ fun PracticeScreen(
     concepts: List<ConceptLesson>,
     attempts: List<QuizAttempt>,
     sessionState: QuizSessionState,
+    dailyChallengeStreak: Long,
+    dailyChallengeDoneToday: Boolean,
+    dueFlashcardsCount: Int,
+    onStartDailyChallenge: () -> Unit,
+    onOpenFlashcards: () -> Unit,
     onStartMixedQuiz: (Int, Difficulty?) -> Unit,
     onStartTopicQuiz: (ConceptLesson, Int, Difficulty?) -> Unit,
     onSelectAnswer: (Int) -> Unit,
@@ -170,7 +177,7 @@ fun PracticeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 760.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 128.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     item {
@@ -181,10 +188,114 @@ fun PracticeScreen(
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Text(
-                                text = "Questions are generated exclusively from topics you have covered.",
+                                text = "Adaptive JEE & NEET drills scaled to your mastery ladder.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    }
+
+                    // Daily Timed Micro-Challenge Hero Card
+                    item {
+                        val style = LocalQuantaStyle.current
+                        QuantaCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("daily_challenge_card"),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            borderColor = style.warningColor.copy(alpha = 0.55f),
+                            elevationOverride = style.floatingElevation,
+                            glowColor = style.warningColor.copy(alpha = 0.25f),
+                            onClick = onStartDailyChallenge,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = style.warningColor.copy(alpha = 0.2f),
+                                    modifier = Modifier.size(46.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = style.warningColor)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (dailyChallengeDoneToday) "Daily Sprint Cleared ✓" else "Daily Timed Sprint",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "5 mixed Qs • 3m timer • +40 bonus XP • ${dailyChallengeStreak}d sprint streak",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Button(
+                                    onClick = onStartDailyChallenge,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("start_daily_sprint_btn"),
+                                ) {
+                                    Text(if (dailyChallengeDoneToday) "Replay" else "Start")
+                                }
+                            }
+                        }
+                    }
+
+                    // Formula Flashcards Quick Card
+                    item {
+                        val style = LocalQuantaStyle.current
+                        QuantaCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("practice_flashcards_card"),
+                            borderColor = style.positiveColor.copy(alpha = 0.45f),
+                            onClick = onOpenFlashcards,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = style.positiveColor.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(42.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Style, contentDescription = null, tint = style.positiveColor)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Formula Flashcards (SM-2)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "$dueFlashcardsCount cards due for quick recall",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenFlashcards,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Text("Flip")
+                                }
+                            }
                         }
                     }
 
@@ -493,17 +604,33 @@ private fun ActiveQuizView(
                             }
                         }
                     }
+                    val countdown = state.countdownSeconds
+                    val urgent = countdown != null && countdown <= 30
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Text("${state.elapsedSeconds}s", style = MaterialTheme.typography.labelSmall)
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (countdown != null) {
+                                    "%d:%02d".format(countdown / 60, countdown % 60)
+                                } else {
+                                    "${state.elapsedSeconds}s"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (countdown != null) FontWeight.Bold else FontWeight.Medium,
+                            )
                         }
                     }
                 }
@@ -721,6 +848,39 @@ private fun CompletedQuizView(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         )
+                    }
+                    if (state.promotedUnits.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = style.positiveColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, style.positiveColor.copy(alpha = 0.45f)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.TrendingUp, contentDescription = null, tint = style.positiveColor, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "Difficulty Level Up!",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = style.positiveColor,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                state.promotedUnits.forEach { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (state.saveError != null) {
                         Text(
