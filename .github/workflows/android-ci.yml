@@ -1,0 +1,138 @@
+name: Android CI & Release APKs
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: "Optional version suffix (leave empty for 1.0.<run_number>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Test, Debug & Release APK
+    runs-on: ubuntu-latest
+
+    env:
+      # Auto-incrementing versionCode ensures every build cleanly updates the previous APK
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: ${{ inputs.release_label || format('1.0.{0}', github.run_number) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Restore debug keystore for conflict-free debug updates
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          fi
+
+      - name: Verify or restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GitHub Secret"
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Rename Debug APK with version
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "quanta-debug-v${VERSION_NAME}.apk"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quanta-debug-apk
+          path: quanta-debug-v*.apk
+          if-no-files-found: error
+
+      - name: Check Release Signing Secrets
+        id: release_secrets
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing secrets not set (UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD). Skipping signed release APK; see RELEASE_SETUP.md."
+          fi
+
+      - name: Decode persistent upload keystore
+        if: steps.release_secrets.outputs.ready == 'true'
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$UPLOAD_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+          echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build Signed Release APK
+        if: steps.release_secrets.outputs.ready == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Rename Release APK with version
+        if: steps.release_secrets.outputs.ready == 'true'
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "quanta-release-v${VERSION_NAME}.apk"
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
+
+      - name: Upload Release APK artifact
+        if: steps.release_secrets.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quanta-release-apk
+          path: quanta-release-v*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', env.VERSION_NAME) }}
+          name: Quanta v${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
+          files: |
+            quanta-debug-v*.apk
+            quanta-release-v*.apk
+          body: |
+            Automated build for **Quanta v${{ env.VERSION_NAME }}** (`versionCode: ${{ env.VERSION_CODE }}`).
+
+            - **Signed Release APK** (`quanta-release-v*.apk`): Signed with your persistent `upload` key so future releases update cleanly in place without package conflicts.
+            - **Debug APK** (`quanta-debug-v*.apk`): Signed with the repository's `debug.keystore` for instant testing & updates over AI Studio debug installs.
+          fail_on_unmatched_files: false
